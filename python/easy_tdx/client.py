@@ -9,6 +9,17 @@ import pandas as pd
 
 from . import _cache, _codec, _df, _fundflow, _rules
 from .exceptions import TdxConnectionError
+from .models import (
+    CompanyInfoCategory,
+    FinanceInfo,
+    HistoricalFundFlow,
+    MinuteBar,
+    SecurityBar,
+    SecurityInfo,
+    SecurityQuote,
+    TransactionRecord,
+    XdxrRecord,
+)
 
 try:
     from . import _core
@@ -24,9 +35,18 @@ def _require_core() -> Any:
     return _core
 
 
-def quotes_from_bytes(body: bytes) -> list[dict[str, Any]]:
-    """Parse a raw TDX security-quotes response body (useful for offline tests)."""
-    return _require_core().parse_security_quotes(body)
+def quotes_from_bytes(body: bytes, as_models: bool = False) -> list[Any]:
+    """Parse a raw TDX security-quotes response body (useful for offline tests).
+
+    Args:
+        body: 原始响应体。
+        as_models: True 时返回 ``SecurityQuote`` 列表（与原实现的解析结果一致），
+            False 时返回 dict 列表。
+    """
+    rows = _require_core().parse_security_quotes(body)
+    if as_models:
+        return [SecurityQuote.from_dict(row) for row in rows]
+    return rows
 
 
 def quotes_df_from_bytes(body: bytes) -> pd.DataFrame:
@@ -38,18 +58,28 @@ def count_from_bytes(body: bytes) -> int:
     return _require_core().parse_security_count(body)
 
 
-def security_list_from_bytes(body: bytes, market: int) -> list[dict[str, Any]]:
+def security_list_from_bytes(
+    body: bytes, market: int, as_models: bool = False
+) -> list[Any]:
     """Parse a raw TDX security-list response body for the given market."""
-    return _require_core().parse_security_list(body, market)
+    rows = _require_core().parse_security_list(body, market)
+    if as_models:
+        return [SecurityInfo.from_dict(row) for row in rows]
+    return rows
 
 
 def security_list_df_from_bytes(body: bytes, market: int) -> pd.DataFrame:
     return _df.security_list_df(security_list_from_bytes(body, market))
 
 
-def bars_from_bytes(body: bytes, category: int) -> list[dict[str, Any]]:
+def bars_from_bytes(
+    body: bytes, category: int, as_models: bool = False
+) -> list[Any]:
     """Parse a raw TDX security-bars response body for the given K-line category."""
-    return _require_core().parse_security_bars(body, category)
+    rows = _require_core().parse_security_bars(body, category)
+    if as_models:
+        return [SecurityBar.from_dict(row) for row in rows]
+    return rows
 
 
 def bars_df_from_bytes(
@@ -58,9 +88,14 @@ def bars_df_from_bytes(
     return _df.bars_df(bars_from_bytes(body, category), category, bar_time)
 
 
-def index_bars_from_bytes(body: bytes, category: int) -> list[dict[str, Any]]:
+def index_bars_from_bytes(
+    body: bytes, category: int, as_models: bool = False
+) -> list[Any]:
     """Parse a raw TDX index-bars response body for the given K-line category."""
-    return _require_core().parse_index_bars(body, category)
+    rows = _require_core().parse_index_bars(body, category)
+    if as_models:
+        return [SecurityBar.from_dict(row) for row in rows]
+    return rows
 
 
 def index_bars_df_from_bytes(
@@ -79,11 +114,15 @@ def _minute_datetime_list(date: int, count: int) -> list[str]:
     return [s.strftime("%Y-%m-%d %H:%M:%S") for s in stamps]
 
 
-def history_minute_time_from_bytes(body: bytes, date: int) -> list[dict[str, Any]]:
+def history_minute_time_from_bytes(
+    body: bytes, date: int, as_models: bool = False
+) -> list[Any]:
     """Parse a raw TDX history-minute-time response body."""
     bars = _require_core().parse_history_minute_time(body)
     for bar, stamp in zip(bars, _minute_datetime_list(date, len(bars))):
         bar["datetime"] = stamp
+    if as_models:
+        return [MinuteBar.from_dict(bar) for bar in bars]
     return bars
 
 
@@ -91,36 +130,50 @@ def history_minute_time_df_from_bytes(body: bytes, date: int) -> pd.DataFrame:
     return _df.minute_df(history_minute_time_from_bytes(body, date), date)
 
 
-def finance_info_from_bytes(body: bytes) -> dict[str, Any]:
+def finance_info_from_bytes(body: bytes, as_models: bool = False) -> Any:
     """Parse a raw TDX finance-info response body."""
-    return _require_core().parse_finance_info(body)
+    row = _require_core().parse_finance_info(body)
+    if as_models:
+        return FinanceInfo.from_dict(row)
+    return row
 
 
 def finance_info_df_from_bytes(body: bytes) -> pd.DataFrame:
     return _df.finance_df(finance_info_from_bytes(body))
 
 
-def xdxr_info_from_bytes(body: bytes) -> list[dict[str, Any]]:
+def xdxr_info_from_bytes(body: bytes, as_models: bool = False) -> list[Any]:
     """Parse a raw TDX xdxr-info response body."""
-    return _require_core().parse_xdxr_info(body)
+    rows = _require_core().parse_xdxr_info(body)
+    if as_models:
+        return [XdxrRecord.from_dict(row) for row in rows]
+    return rows
 
 
 def xdxr_info_df_from_bytes(body: bytes) -> pd.DataFrame:
     return _df.xdxr_df(xdxr_info_from_bytes(body))
 
 
-def transaction_data_from_bytes(body: bytes) -> list[dict[str, Any]]:
+def transaction_data_from_bytes(body: bytes, as_models: bool = False) -> list[Any]:
     """Parse a raw TDX current-day transaction response body."""
-    return _require_core().parse_transaction_data(body)
+    rows = _require_core().parse_transaction_data(body)
+    if as_models:
+        return [TransactionRecord.from_dict(row) for row in rows]
+    return rows
 
 
 def transaction_data_df_from_bytes(body: bytes, date: int | None = None) -> pd.DataFrame:
     return _df.transaction_df(transaction_data_from_bytes(body), date)
 
 
-def history_transaction_data_from_bytes(body: bytes) -> list[dict[str, Any]]:
+def history_transaction_data_from_bytes(
+    body: bytes, as_models: bool = False
+) -> list[Any]:
     """Parse a raw TDX history transaction response body."""
-    return _require_core().parse_history_transaction_data(body)
+    rows = _require_core().parse_history_transaction_data(body)
+    if as_models:
+        return [TransactionRecord.from_dict(row) for row in rows]
+    return rows
 
 
 def history_transaction_data_df_from_bytes(
@@ -129,9 +182,14 @@ def history_transaction_data_df_from_bytes(
     return _df.transaction_df(history_transaction_data_from_bytes(body), date)
 
 
-def company_info_category_from_bytes(body: bytes) -> list[dict[str, Any]]:
+def company_info_category_from_bytes(
+    body: bytes, as_models: bool = False
+) -> list[Any]:
     """Parse a raw TDX company-info category response body."""
-    return _require_core().parse_company_info_category(body)
+    rows = _require_core().parse_company_info_category(body)
+    if as_models:
+        return [CompanyInfoCategory(**row) for row in rows]
+    return rows
 
 
 def company_info_category_df_from_bytes(body: bytes) -> pd.DataFrame:
@@ -143,18 +201,24 @@ def company_info_content_from_bytes(body: bytes) -> str:
     return _require_core().parse_company_info_content(body)
 
 
-def minute_time_from_bytes(body: bytes) -> list[dict[str, Any]]:
+def minute_time_from_bytes(body: bytes, as_models: bool = False) -> list[Any]:
     """Parse a raw TDX today-minute-time response body."""
-    return _require_core().parse_minute_time(body)
+    rows = _require_core().parse_minute_time(body)
+    if as_models:
+        return [MinuteBar.from_dict(row) for row in rows]
+    return rows
 
 
 def minute_time_df_from_bytes(body: bytes, date: int | None = None) -> pd.DataFrame:
     return _df.minute_df(minute_time_from_bytes(body), date)
 
 
-def history_fund_flow_from_bytes(body: bytes) -> list[dict[str, Any]]:
+def history_fund_flow_from_bytes(body: bytes, as_models: bool = False) -> list[Any]:
     """Parse a raw TDX history fund-flow response body."""
-    return _require_core().parse_history_fund_flow(body)
+    rows = _require_core().parse_history_fund_flow(body)
+    if as_models:
+        return [HistoricalFundFlow.from_dict(row) for row in rows]
+    return rows
 
 
 def history_fund_flow_df_from_bytes(body: bytes) -> pd.DataFrame:
@@ -211,9 +275,13 @@ def save_best_host(host: str) -> None:
     _require_core().save_best_host(host)
 
 
-def ping_all(hosts: list[str] | None = None) -> list[tuple[str, float]]:
+def ping_all(
+    hosts: list[str] | None = None,
+    port: int | None = None,
+    timeout: float = 5.0,
+) -> list[tuple[str, float]]:
     """并发测速候选节点，按延迟升序返回 `(host, latency)`。"""
-    return _require_core().ping_all(hosts)
+    return _require_core().ping_all(hosts, port, timeout)
 
 
 class TdxClient:
@@ -255,7 +323,7 @@ class TdxClient:
     @classmethod
     def from_best_host(cls, hosts: list[str] | None = None) -> "TdxClient":
         """测速候选节点，连接延迟最低的一台并记录到配置文件。"""
-        results = _require_core().ping_all(hosts)
+        results = _require_core().ping_all(hosts, None, 5.0)
         if not results:
             raise TdxConnectionError("没有可用的行情节点")
         best_host = results[0][0]
@@ -263,9 +331,13 @@ class TdxClient:
         return cls(host=best_host)
 
     @staticmethod
-    def ping_all(hosts: list[str] | None = None) -> list[tuple[str, float]]:
+    def ping_all(
+        hosts: list[str] | None = None,
+        port: int | None = None,
+        timeout: float = 5.0,
+    ) -> list[tuple[str, float]]:
         """并发测速候选节点，按延迟升序返回 `(host, latency)`。"""
-        return _require_core().ping_all(hosts)
+        return _require_core().ping_all(hosts, port, timeout)
 
     @property
     def host(self) -> str:
@@ -273,6 +345,10 @@ class TdxClient:
 
     def is_connected(self) -> bool:
         return self._inner.is_connected()
+
+    def connect(self) -> None:
+        """建立连接（已连接时保持现状，断线则重建）。"""
+        self._inner.ensure_connected()
 
     def close(self) -> None:
         """关闭连接。"""

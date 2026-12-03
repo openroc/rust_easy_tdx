@@ -92,6 +92,20 @@ Implemented:
 - HTTP 数据源（纯 Python 实现，无需 Rust 扩展）：
   - `easy_tdx.sina.SinaClient`（新浪财经财务报表 / 公告）
   - `easy_tdx.cninfo.CninfoClient`（巨潮资讯公告检索）
+- drop-in 兼容层（与原实现同名同路径）：
+  - `easy_tdx.models` 的 14 个 dataclass（字段/顺序/默认值与原实现完全一致），
+    `*_from_bytes(..., as_models=True)` 可直接返回模型对象
+  - `easy_tdx.config`（节点/端口/超时的 getter 与 setter）
+  - `easy_tdx.transport.sync`（`KNOWN_HOSTS` / `CALC_HOSTS` / `MAC_HOSTS` /
+    `HEADER_SIZE` / `SETUP_COMMANDS` / `ping_all` / `ping_mac_all`）
+  - `easy_tdx.ex.mac_client.MacExClient`
+  - 顶层导出 `KNOWN_HOSTS` / `CALC_HOSTS` / `MAC_HOSTS` / `ping_mac_all` /
+    `save_best_ex_host` / `save_best_mac_ex_host` 与全部模型类
+  - `TdxClient.connect()`
+
+未移植：异步客户端（`Async*`）、`UnifiedTdxClient`，以及原实现的
+`offline` / `factor` / `screen` / `chanlun` / `backtest` / `portfolio` /
+`realtime` / `cli` / `web` 子系统。
 
 All protocol fields produced by Rust match the Python reference on the recorded
 fixtures; Python-only extension fields (`industry_tdx`, `industry_sw`) are
@@ -146,6 +160,40 @@ Python-side helpers live in `python/easy_tdx/`:
 `_df.py`（DataFrame 构造）、`_codec.py`（板块/行业/财报文件解析）、
 `_rules.py`（涨跌幅规则）、`_fundflow.py`（资金流统计）、`_cache.py`（证券列表缓存）。
 `easy_tdx.models.enums` 提供与原实现同值的 `Market` / `KlineCategory` 枚举。
+
+### 数据模型与 drop-in 兼容层
+
+`easy_tdx.models` 提供与原实现字段完全一致的 14 个 dataclass
+（`SecurityBar` / `SecurityQuote` / `SecurityInfo` / `MinuteBar` /
+`TransactionRecord` / `XdxrRecord` / `FinanceInfo` / `CompanyInfoCategory` /
+`FinancialFileInfo` / `FinancialRecord` / `TdxBlock` / `MarketStat` /
+`FundFlow` / `HistoricalFundFlow`），可从顶层直接 import：
+
+```python
+from easy_tdx import SecurityBar, SecurityQuote, Market, from_dataframe
+
+bars = easy_tdx.bars_from_bytes(body, 4)                  # list[dict]
+models = easy_tdx.bars_from_bytes(body, 4, as_models=True) # list[SecurityBar]
+blocks = from_dataframe(client.get_block_info("block_zs.dat"), TdxBlock)
+```
+
+`as_models=True` 与原实现的 `parse_response()` 行为一致（返回模型对象而不是
+dict）；不带该参数时仍返回 dict，行为不变。
+
+为兼容按模块路径 import 的旧代码，另外提供：
+
+| 模块路径 | 内容 |
+| --- | --- |
+| `easy_tdx.config` | `get_best_host` / `get_known_hosts` / `get_ex_hosts` / `save_best_host` / `save_best_ex_host` 等 |
+| `easy_tdx.transport.sync` | `KNOWN_HOSTS` / `CALC_HOSTS` / `MAC_HOSTS` / `HEADER_SIZE` / `SETUP_COMMANDS` / `ping_all` / `ping_mac_all` |
+| `easy_tdx.ex.mac_client` | `MacExClient` |
+
+顶层同时导出 `KNOWN_HOSTS` / `CALC_HOSTS` / `MAC_HOSTS` / `ping_all` /
+`ping_mac_all` / `save_best_ex_host` / `save_best_mac_ex_host` 与全部模型类。
+
+> 原实现 `easy_tdx.transport.sync.TdxConnection` 依赖 Python 侧的
+> `easy_tdx.commands` 命令对象，本移植版没有对应的公开命令对象层，因此不再
+> 提供该类；底层连接在 Rust 扩展内。
 
 ### 扩展行情（ex 协议）与 MAC 协议
 

@@ -145,15 +145,18 @@ class ExClientTest(unittest.TestCase):
         import easy_tdx
 
         # ex 侧的同名助手只应在 easy_tdx.ex 下暴露，不得覆盖顶层 A 股助手。
+        # A 股版需要 date 参数（补时间标签），ex 版不需要。
         self.assertEqual(
-            len(inspect.signature(easy_tdx.history_minute_time_from_bytes).parameters), 2
+            list(inspect.signature(easy_tdx.history_minute_time_from_bytes).parameters),
+            ["body", "date", "as_models"],
         )
         self.assertEqual(
-            len(inspect.signature(easy_tdx.minute_time_from_bytes).parameters), 1
+            list(inspect.signature(easy_tdx.minute_time_from_bytes).parameters),
+            ["body", "as_models"],
         )
         from easy_tdx.ex import history_minute_time_from_bytes as ex_helper
 
-        self.assertEqual(len(inspect.signature(ex_helper).parameters), 1)
+        self.assertEqual(list(inspect.signature(ex_helper).parameters), ["body"])
 
     def test_quotes_to_df_flattens_fields(self):
         df = _quotes_to_df(

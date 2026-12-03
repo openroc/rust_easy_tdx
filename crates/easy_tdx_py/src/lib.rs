@@ -9,6 +9,7 @@ use easy_tdx_core::commands::security_bars::{GetIndexBarsCmd, GetSecurityBarsCmd
 use easy_tdx_core::commands::security_count::GetSecurityCountCmd;
 use easy_tdx_core::commands::security_list::GetSecurityListCmd;
 use easy_tdx_core::commands::security_quotes::GetSecurityQuotesCmd;
+use easy_tdx_core::commands::setup::{SETUP_CMD3, SETUP_COMMANDS};
 use easy_tdx_core::commands::transaction::{GetHistoryTransactionDataCmd, GetTransactionDataCmd};
 use easy_tdx_core::commands::xdxr_info::GetXdxrInfoCmd;
 use easy_tdx_core::error::TdxError as CoreError;
@@ -754,6 +755,18 @@ fn parse_finance_info<'py>(py: Python<'py>, body: &[u8]) -> PyResult<Bound<'py, 
     finance_to_dict(py, info)
 }
 
+/// 握手命令原始字节（连接建立后按序发送并丢弃响应）。
+///
+/// 默认只发送 cmd1 + cmd2；`EASY_TDX_SETUP_CMD3=1` 时追加 cmd3。
+#[pyfunction]
+fn setup_commands() -> Vec<Vec<u8>> {
+    let mut cmds: Vec<Vec<u8>> = SETUP_COMMANDS.iter().map(|c| c.to_vec()).collect();
+    if easy_tdx_core::config::use_setup_cmd3() {
+        cmds.push(SETUP_CMD3.to_vec());
+    }
+    cmds
+}
+
 /// 保存最佳主机到配置文件（`~/.easy_tdx/config.json`）。
 #[pyfunction]
 fn save_best_host(host: String) -> PyResult<()> {
@@ -906,6 +919,7 @@ fn _core(m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add_function(wrap_pyfunction!(parse_block_info_meta, m)?)?;
     m.add_function(wrap_pyfunction!(parse_block_info, m)?)?;
     m.add_function(wrap_pyfunction!(parse_report_file, m)?)?;
+    m.add_function(wrap_pyfunction!(setup_commands, m)?)?;
     m.add_function(wrap_pyfunction!(save_best_host, m)?)?;
     m.add_function(wrap_pyfunction!(get_best_host, m)?)?;
     m.add_function(wrap_pyfunction!(get_known_hosts, m)?)?;
