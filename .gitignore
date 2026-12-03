@@ -10,3 +10,9 @@ python/easy_tdx/_core.*
 *.egg-info/
 .venv/
 venv/
+
+# Rust 工具链产物
+**/*.rs.bk
+*.pdb
+**/mutants.out*/
+rustc-ice-*.txt

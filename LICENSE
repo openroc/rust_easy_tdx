@@ -1,6 +1,6 @@
 MIT License
 
-Copyright (c) 2025-present easy-tdx contributors
+Copyright (c) 2026 Roc
 
 Permission is hereby granted, free of charge, to any person obtaining a copy
 of this software and associated documentation files (the "Software"), to deal
@@ -32,3 +32,12 @@ each originally released under the MIT License:
 2. xmtdx — https://github.com/minionszyw/xmtdx
    Copyright (c) minionszyw and contributors
    Licensed under the MIT License.
+
+3. easy-tdx — https://github.com/handsomejustin/easy-tdx
+   Copyright (c) easy-tdx contributors
+   Licensed under the MIT License.
+   The protocol implementation in `crates/` is a Rust port of that project;
+   `python/easy_tdx/MyTT.py` and `python/easy_tdx/indicator.py` are reused
+   from it.
+
+See NOTICE for details.
