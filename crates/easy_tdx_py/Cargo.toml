@@ -1,0 +1,13 @@
+[package]
+name = "easy_tdx_py"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[lib]
+name = "_core"
+crate-type = ["cdylib"]
+
+[dependencies]
+easy_tdx_core = { path = "../easy_tdx_core" }
+pyo3 = { version = "0.24", features = ["extension-module"] }

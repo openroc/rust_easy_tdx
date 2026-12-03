@@ -1,0 +1,12 @@
+/target
+__pycache__/
+*.pyc
+*.pyd
+*.so
+*.dll
+python/easy_tdx/_core.*
+/bench/
+/dist/
+*.egg-info/
+.venv/
+venv/

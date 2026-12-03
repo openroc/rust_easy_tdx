@@ -1,0 +1,11 @@
+[workspace]
+resolver = "2"
+members = [
+    "crates/easy_tdx_core",
+    "crates/easy_tdx_py",
+]
+
+[workspace.package]
+version = "0.1.0"
+edition = "2021"
+license = "MIT"

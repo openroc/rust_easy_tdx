@@ -1,0 +1,18 @@
+[package]
+name = "easy_tdx_core"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+encoding_rs = "0.8"
+flate2 = "1"
+serde_json = "1"
+thiserror = "2"
+
+[dev-dependencies]
+criterion = { version = "0.5", features = ["html_reports"] }
+
+[[bench]]
+name = "codec"
+harness = false

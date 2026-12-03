@@ -1,0 +1,436 @@
+# rust-easy-tdx
+
+Rust core for the `easy-tdx` protocol, with an optional Python layer for pandas/indicator work.
+
+## Layout
+
+- `crates/easy_tdx_core`: pure Rust codec, commands, models, config, transport.
+- `crates/easy_tdx_py`: PyO3 extension module `_core`.
+- `python/easy_tdx`: Python wrapper that converts Rust records to pandas DataFrames.
+- `tests/fixtures`: protocol golden samples copied from `easy_tdx`.
+
+## Status
+
+Implemented:
+
+- response frame header parsing + zlib decompression
+- price/volume varint decoding + K-line datetime decoding
+- setup handshake bytes
+- commands:
+  - `GetSecurityQuotesCmd`
+  - `GetSecurityBarsCmd`
+  - `GetIndexBarsCmd`（指数 K 线，记录末尾多 4 字节）
+  - `GetSecurityCountCmd`
+  - `GetSecurityListCmd`
+  - `GetHistoryMinuteTimeDataCmd`（历史分时，date=YYYYMMDD）
+  - `GetFinanceInfoCmd`（最新财务数据）
+  - `GetXdxrInfoCmd`（除权除息记录）
+  - `GetTransactionDataCmd`（当日逐笔成交）
+  - `GetHistoryTransactionDataCmd`（历史逐笔成交，date=YYYYMMDD）
+  - `GetCompanyInfoCategoryCmd`（公司信息目录）
+  - `GetCompanyInfoContentCmd`（公司信息文本，GBK）
+  - `GetMinuteTimeDataCmd`（今日分时，240 条）
+  - `GetHistoryFundFlowCmd`（历史日线资金流向，Category 22）
+  - `GetBlockInfoMetaCmd` / `GetBlockInfoCmd`（板块文件元数据与分片下载）
+  - `GetReportFileCmd`（报表/基础信息文件分片下载）
+- synchronous TCP client
+- config layer: `~/.easy_tdx/config.json` persistence (`best_host` / `known_hosts` /
+  `calc_hosts` / `port` / `timeout`), env overrides (`EASY_TDX_HOST`, `EASY_TDX_PORT`,
+  `EASY_TDX_TIMEOUT`, `EASY_TDX_KNOWN_HOSTS`, `EASY_TDX_CONFIG_DIR`), 52 内嵌默认节点
+  （写入 `config.json` 时保留已有字段，不影响原 Python 包使用的同一份配置）
+- 扩展行情 / MAC 节点列表同样持久化在 `config.json`（`best_ex_host` / `ex_hosts` /
+  `best_mac_ex_host` / `mac_ex_hosts` / `mac_hosts`），env 覆盖 `EASY_TDX_EX_HOST` /
+  `EASY_TDX_MAC_EX_HOST`
+- connection lifecycle: `close()` / `ensure_connected()`, heartbeat thread
+  (opt-in, `heartbeat_interval`), auto-reconnect with the 0.1/0.5/1.0/2.0s backoff and
+  host failover to the known-host list, `ping_all()` latency probing
+- PyO3 `PyTdxClient` methods for the commands above
+- exception layer: `TdxError` / `TdxConnectionError` / `TdxDecodeError` /
+  `TdxCommandError` / `TdxFileNotFoundError` / `TdxOfflineError`
+  （定义在 Rust 扩展里，Python 侧 `easy_tdx.exceptions` 再导出）
+- offline parsers for fixture-based tests:
+  - `parse_security_quotes(body)`
+  - `parse_security_bars(body, category)`
+  - `parse_index_bars(body, category)`
+  - `parse_security_count(body)`
+  - `parse_security_list(body, market)`
+  - `parse_history_minute_time(body)`
+  - `parse_finance_info(body)`
+  - `parse_xdxr_info(body)`
+  - `parse_transaction_data(body)`
+  - `parse_history_transaction_data(body)`
+  - `parse_company_info_category(body)`
+  - `parse_company_info_content(body)`
+  - `parse_minute_time(body)`
+  - `parse_history_fund_flow(body)`
+  - `parse_block_info_meta(body)`
+  - `parse_block_info(body)`
+  - `parse_report_file(body)`
+- 扩展行情 / MAC 的离线解析器：`parse_ex_markets` / `parse_ex_instrument_count` /
+  `parse_ex_instrument_info` / `parse_ex_instrument_quote` /
+  `parse_ex_instrument_quote_list` / `parse_ex_instrument_bars` /
+  `parse_ex_history_bars_range` / `parse_ex_minute_time` /
+  `parse_ex_history_minute_time` / `parse_ex_transaction_data` /
+  `parse_ex_history_transaction_data`，以及 18 个 `parse_mac_*` 解析器
+- 技术指标层（纯 Python，无 IO）：`easy_tdx.indicator` + `easy_tdx.MyTT`
+- config/host helpers exposed to Python: `get_best_host`, `get_known_hosts`,
+  `get_calc_hosts`, `get_port`, `get_timeout`, `save_best_host`, `ping_all`
+- 扩展行情（ex 协议，端口 7727，无握手）命令集：
+  - `GetExMarketsCmd` / `GetExInstrumentCountCmd` / `GetExInstrumentInfoCmd`
+  - `GetExInstrumentQuoteCmd` / `GetExInstrumentQuoteListCmd`
+  - `GetExInstrumentBarsCmd` / `GetExHistoryInstrumentBarsRangeCmd`
+  - `GetExMinuteTimeDataCmd` / `GetExHistoryMinuteTimeDataCmd`
+  - `GetExTransactionDataCmd` / `GetExHistoryTransactionDataCmd`
+  - `MacExLoginCmd`（MAC EX 模式登录）
+- MAC 协议命令集（10 字节请求头 `<BIBHH`，响应仍用标准 16 字节帧头）：
+  - 字段位图编解码（122 个字段位、13 组预设、`get_active_fields`、`post_ah_code`）
+  - `SymbolQuotesCmd` / `SymbolBarCmd` / `SymbolTickChartCmd` / `SymbolTransactionCmd`
+  - `ChartSamplingCmd` / `TickChartsCmd` / `GoodsListCmd` / `BoardListCmd`
+  - `BoardMembersQuotesCmd` / `SymbolInfoCmd` / `SymbolBelongBoardCmd`
+  - `SymbolAuctionCmd` / `SymbolCapitalFlowCmd` / `UnusualCmd` / `ServerInfoCmd`
+  - `KlineOffsetCmd` / `FileQueryCmd`（分片下载）
+- HTTP 数据源（纯 Python 实现，无需 Rust 扩展）：
+  - `easy_tdx.sina.SinaClient`（新浪财经财务报表 / 公告）
+  - `easy_tdx.cninfo.CninfoClient`（巨潮资讯公告检索）
+
+All protocol fields produced by Rust match the Python reference on the recorded
+fixtures; Python-only extension fields (`industry_tdx`, `industry_sw`) are
+returned as empty strings for DataFrame compatibility.
+
+### DataFrame schema
+
+`python/easy_tdx/_df.py` builds the pandas frames with the same column names and
+order as the `easy_tdx` reference implementation, so existing indicator/MyTT/backtest
+code can consume Rust data unchanged:
+
+| data | columns |
+| --- | --- |
+| K 线（日线及以上） | `date, open, close, high, low, vol, amount` |
+| K 线（分钟线） | `datetime, open, close, high, low, vol, amount` |
+| 分时 | `datetime, price, vol` |
+| 逐笔成交 | `datetime, price, vol, buyorsell, unknown_last` |
+| 实时行情 | `market, code, price, pre_close, ... , open_amount`（48 列） |
+| 证券列表 | `market, code, name, volunit, decimal_point, pre_close, industry_tdx, industry_sw` |
+| 财务信息 | `market, code, liutong_guben, ... , meigujing_zichan, reserve2` |
+| 除权除息 / 资金流 | `date, ...`（年月日合并为 date 列） |
+
+`scripts/compare_df_schema.py` compares the Rust frames with the reference
+implementation frame-by-frame (offline fixtures), and
+`scripts/compare_live_minute_bars.py` does the same for minute-level K-lines live.
+
+### High-level API
+
+`TdxClient` mirrors the reference client's API — every `get_*` method returns a
+DataFrame with the same columns as the original implementation:
+
+| method | returns |
+| --- | --- |
+| `get_security_count(market)` | `int` |
+| `get_security_list(market, start)` | 证券列表分页 |
+| `get_security_list_all(pages="all")` | 沪深 A 股全量列表（自动挂载 `tdxhy.cfg` 行业，1 天本地缓存） |
+| `get_security_quotes(stocks)` | 实时五档行情 |
+| `get_price_limits(market, code, name, pre_close)` | `(limit_up, limit_down)` |
+| `get_market_stat()` | 全市场涨跌统计（880005/880001/880006） |
+| `get_security_bars(...)` / `get_index_bars(...)` | K 线（支持 `bar_time="start"/"end"`） |
+| `get_minute_time_data(...)` / `get_history_minute_time_data(...)` | 分时 |
+| `get_transaction_data(...)` / `get_history_transaction_data(...)` | 逐笔成交 |
+| `get_xdxr_info(...)` / `get_finance_info(...)` / `get_company_info_category(...)` | 除权除息 / 财务 / 公司信息目录 |
+| `get_company_info_content(...)` | `str` |
+| `get_block_info(filename)` | 板块文件（`block_zs.dat` 等，已解析） |
+| `get_report_file(filename)` | 报表文件原始字节（`tdxhy.cfg` 等） |
+| `get_financial_file_list()` / `get_financial_file(...)` / `get_financial_records(...)` | 专业财报（计算节点） |
+| `get_fund_flow(market, code)` | 个股当日资金流 |
+| `get_history_fund_flow(market, code, start, count)` | 历史日线资金流（Category 22 为空时自动回退为"日 K + 历史逐笔重算"） |
+
+Python-side helpers live in `python/easy_tdx/`:
+`_df.py`（DataFrame 构造）、`_codec.py`（板块/行业/财报文件解析）、
+`_rules.py`（涨跌幅规则）、`_fundflow.py`（资金流统计）、`_cache.py`（证券列表缓存）。
+`easy_tdx.models.enums` 提供与原实现同值的 `Market` / `KlineCategory` 枚举。
+
+### 扩展行情（ex 协议）与 MAC 协议
+
+`easy_tdx.ex` 提供与原实现同名的两个同步客户端：
+
+```python
+from easy_tdx.ex import ExTdxClient, MacExClient, KNOWN_EX_MARKETS
+
+# ex 协议（端口 7727，不做 setup 握手）：返回 dataclass 列表，与原实现一致
+with ExTdxClient() as c:
+    count = c.get_instrument_count()
+    markets = c.get_markets()
+    info = c.get_instrument_info(0, 100)
+    quote = c.get_instrument_quote(47, "IFL0")
+    rows = c.get_instrument_quote_list(31, 3, 0, 80)
+    bars = c.get_instrument_bars(9, 31, "00700", 0, 700)      # 支持 bar_time="start"/"end"
+    ticks = c.get_minute_time_data(31, "00700")
+    deals = c.get_transaction_data(31, "00700", 0, 1800)
+
+# MAC 协议扩展市场（端口 7727，登录后使用 MAC 命令）：返回 DataFrame
+with MacExClient() as c:
+    df = c.goods_list(31, 0, 100)          # 商品列表
+    df = c.goods_quotes([(31, "00700")])   # 自定义字段批量报价
+    df = c.goods_kline(31, "00700")        # K 线
+    df = c.goods_tick_chart(31, "00700")   # 单日分时
+    df = c.goods_transaction(31, "00700")  # 逐笔成交（港股自动改走 ex 协议）
+    df = c.goods_transaction_all(31, "00700")  # 港股全天逐笔（自动翻页）
+```
+
+`easy_tdx.ex.models` 里的 `KNOWN_EX_MARKETS` / `KNOWN_EX_HOSTS` / `MAC_EX_HOSTS`
+与原实现一致；`easy_tdx.ex._hk_transaction` 负责港股逐笔的协议路由
+（issue #14：港股走 `0x23FC` / `0x2406`，其余市场走 MAC `0x122F`）。
+
+离线解析助手放在 `easy_tdx.ex`（不占用顶层名字，避免与 A 股侧的
+`*_from_bytes` 冲突）：`markets_from_bytes` / `instrument_count_from_bytes` /
+`instrument_info_from_bytes` / `instrument_quote_from_bytes` /
+`instrument_quote_list_from_bytes` / `instrument_bars_from_bytes` /
+`history_bars_range_from_bytes` / `minute_time_from_bytes` /
+`history_minute_time_from_bytes` / `transaction_from_bytes` /
+`history_transaction_from_bytes`。
+
+### MAC 协议客户端
+
+`easy_tdx.mac` 提供与原实现同名的同步客户端 `MacClient`（端口 7709），
+以及 9 组协议枚举（`Period` / `Adjust` / `BoardType` / `Category` / `SortType` /
+`SortOrder` / `FilterType` / `ExMarket` / `ExBoardType`）、122 个字段位
+（`FieldBit` / `PresetField` / `FieldSelection`）与数据模型：
+
+```python
+from easy_tdx.mac import MacClient, Period, Adjust, PresetField
+
+with MacClient.from_best_host() as c:
+    df = c.get_stock_quotes([(1, "600000")], fields=PresetField.COMMON)
+    df = c.get_stock_kline(1, "600000", Period.DAILY, count=800, adjust=Adjust.QFQ)
+    df = c.get_stock_kline_with_indicators(1, "600000", ["MACD", "KDJ"])
+    df = c.get_tick_chart(1, "600000")
+    df = c.get_transactions(1, "600000")
+    df = c.get_board_ranking(880005)
+    df = c.get_capital_flow(1, "600000")
+```
+
+MAC 字段位图在 Rust 侧实现（`crates/easy_tdx_core/src/codec/bitmap.rs`），
+Python 侧通过 `_core.mac_field_bits()` / `_core.mac_preset_field_bits(name)` /
+`_core.mac_build_bitmap(bits)` 访问，因此位定义只有一份。
+
+### 技术指标
+
+`easy_tdx.indicator`（基于 `easy_tdx.MyTT`）是纯计算层，不含 IO：
+
+```python
+from easy_tdx.indicator import compute_indicators
+
+df = compute_indicators(kline_df, ["MACD", "KDJ"], tail=30)
+```
+
+### HTTP 数据源（sina / cninfo）
+
+新浪财经与巨潮资讯是 HTTP/JSON 接口，纯 Python 实现：
+
+```python
+from easy_tdx import SinaClient, CninfoClient
+
+sina = SinaClient()
+statements = sina.get_financial_statements("600000", report_type="lrb")
+
+cninfo = CninfoClient()
+announcements = cninfo.search_announcements(keyword="浦发银行")
+```
+
+## Packaging
+
+本仓库用 [maturin](https://www.maturin.rs/) 打包：
+
+```bash
+pip install maturin
+maturin build --release --out dist      # 生成 wheel
+pip install dist/easy_tdx-*.whl
+```
+
+工作区根目录的 `Cargo.toml` 是 virtual manifest，因此 `pyproject.toml` 里必须显式
+指定 `manifest-path = "crates/easy_tdx_py/Cargo.toml"`。
+
+Wheel 内含：
+
+- `easy_tdx/_core.<abi>.pyd`（Rust 扩展）
+- `easy_tdx/py.typed`（PEP 561 类型标记）
+- 纯 Python 包（`client.py` / `_df.py` / `ex/` / `mac/` / `sina/` / `cninfo/` / …）
+
+打包时会排除 `python/easy_tdx/_core.*`（本地 debug 拷贝）与 `__pycache__` / `*.pyc`。
+
+### 本地调试
+
+开发时可以直接把 debug 产物拷进包里（**不是** wheel 的一部分）：
+
+```powershell
+cargo build -p easy_tdx_py
+Copy-Item target\debug\_core.dll python\easy_tdx\_core.pyd -Force
+$env:PYTHONPATH = "H:\code\rust-easy-tdx\python"
+python -m unittest discover -s python\tests -v
+```
+
+### CI
+
+`.github/workflows/ci.yml` 包含三个 job：
+
+| job | 内容 |
+| --- | --- |
+| `rust` | `cargo fmt --check` / `cargo clippy -D warnings` / `cargo test --workspace` |
+| `wheel` | `maturin build --release` + 在干净 venv 里安装并跑 Python 测试 |
+| `bench` | `cargo bench -p easy_tdx_core`（criterion 基准） |
+
+### Benchmarks
+
+`crates/easy_tdx_core/benches/codec.rs` 提供 13 个 criterion 基准
+（各协议的解码吞吐），运行：
+
+```bash
+cargo bench -p easy_tdx_core
+```
+
+### Exceptions
+
+`easy_tdx.exceptions` 提供与原实现同名的异常层次（类由 Rust 扩展定义，
+Python 侧只是再导出，因此 Rust 抛出的就是这些类）：
+
+```
+Exception
+└── TdxError                     所有 easy-tdx 异常的基类
+    ├── TdxConnectionError       TCP 连接失败或超时
+    ├── TdxDecodeError           响应报文解析失败
+    ├── TdxCommandError          命令执行失败（服务器返回错误）
+    ├── TdxFileNotFoundError     本地数据文件不存在
+    └── TdxOfflineError          离线数据读取失败
+```
+
+Rust 错误到 Python 异常的映射：
+
+| Rust `TdxError` | Python 异常 |
+| --- | --- |
+| `Connection` / socket IO | `TdxConnectionError` |
+| `Decode` | `TdxDecodeError` |
+| `Command` | `TdxCommandError` |
+| `InvalidArgument` | `ValueError` |
+| `Io`（配置文件读写） | `OSError` |
+
+```python
+from easy_tdx.exceptions import TdxConnectionError, TdxDecodeError
+
+try:
+    client.get_security_bars(Market.SH, "600000", KlineCategory.DAY, 0, 100)
+except TdxConnectionError:
+    ...   # 连接/超时
+except TdxDecodeError:
+    ...   # 响应解析失败
+```
+
+### Handshake note
+
+The handshake only sends setup cmd1 + cmd2. Sending setup cmd3 (engine version
+report) makes most public TDX servers silently drop market data: K-line/quotes
+responses shrink to a 2-byte body (`0x0320`) with no records. Set
+`EASY_TDX_SETUP_CMD3=1` only for servers that explicitly require cmd3.
+
+### Python usage
+
+```python
+from easy_tdx import TdxClient
+from easy_tdx.models.enums import KlineCategory, Market
+
+with TdxClient("110.41.147.114", 7709, 10) as client:
+    df = client.get_security_bars(Market.SH, "600000", KlineCategory.DAY, 0, 800)
+    quotes = client.get_security_quotes([(Market.SH, "600000")])
+    stocks = client.get_security_list_all()          # 沪深 A 股全量 + 行业
+    stat = client.get_market_stat()                  # 全市场涨跌统计
+
+# 自动挑选延迟最低的节点（结果写入 ~/.easy_tdx/config.json）
+client = TdxClient.from_best_host()
+```
+
+## Verify
+
+```bash
+cargo test --workspace
+cargo clippy --workspace --all-targets -- -D warnings
+cargo build -p easy_tdx_py
+```
+
+For local Python testing, copy the built extension into the package:
+
+```powershell
+Copy-Item target\debug\_core.dll python\easy_tdx\_core.pyd
+$env:PYTHONPATH = "python"
+python -m unittest discover -s python\tests -v
+```
+
+Or build/install with maturin:
+
+```bash
+pip install maturin
+maturin develop
+```
+
+### 实盘对比脚本
+
+两个包同名 `easy_tdx`，需要分别在不同进程里跑（原实现用源码目录，本项目用 `python/`）：
+
+| 脚本 | 覆盖范围 |
+| --- | --- |
+| `scripts/compare_df_schema.py` | 离线 fixture 的 DataFrame 列名/列序/取值 |
+| `scripts/compare_live_minute_bars.py` | 分钟级 K 线（实盘） |
+| `scripts/compare_live_high_level.py` | A 股高层 API（实盘） |
+| `scripts/compare_live_exceptions.py` | 异常类型（实盘） |
+| `scripts/compare_live_ex.py` | 扩展行情 ex 协议（实盘） |
+| `scripts/compare_live_mac.py` | MAC 协议（实盘） |
+
+```powershell
+$env:PYTHONPATH = "H:\open-source\easy_tdx\src"
+python scripts\compare_live_ex.py --side ref  --out ex_ref.json
+$env:PYTHONPATH = "H:\code\rust-easy-tdx\python"
+python scripts\compare_live_ex.py --side rust --out ex_rust.json
+python scripts\compare_live_ex.py --compare ex_ref.json ex_rust.json
+```
+
+## Performance
+
+详细结果见 [`docs/performance.md`](docs/performance.md)。
+
+摘要（release 构建，同一批真实响应字节，离线解码）：
+
+| 协议 | 原 Python | Rust | 加速 |
+| --- | ---: | ---: | ---: |
+| `quotes` (20条) | 1171 us | 205 us | 5.7x |
+| `bars` (800条) | 12066 us | 2528 us | 4.8x |
+| `index_bars` (800条) | 14169 us | 2626 us | 5.4x |
+| `minute_time` (240条) | 599 us | 125 us | 4.8x |
+| `transaction` (800条) | 4464 us | 833 us | 5.4x |
+| `security_list` (1000条) | 8922 us | 2245 us | 4.0x |
+| `xdxr_info` (88条) | 1436 us | 352 us | 4.1x |
+| `finance_info` (1条) | 12.5 us | 7.0 us | 1.8x |
+
+`scripts/bench_protocol.py` 对比 Rust 实现与原 Python 实现（`easy-tdx` PyPI 包）。
+两个包同名 `easy_tdx`，需在不同进程里运行。
+
+```powershell
+# 1) 抓取真实响应 body（用原 Python 包构造请求，裸 socket 收帧）
+python scripts\bench_protocol.py capture --host 111.229.247.189
+
+# 2) 离线解码基准（同一批 body 字节，两边各自解析）
+python scripts\bench_protocol.py decode --side ref  --out bench\ref.json
+python scripts\bench_protocol.py decode --side rust --out bench\rust.json
+python scripts\bench_protocol.py compare bench\ref.json bench\rust.json
+
+# 3) 线上端到端基准（同一台服务器，同样的请求）
+python scripts\bench_protocol.py live --side ref  --host 111.229.247.189 --out bench\ref_live.json
+python scripts\bench_protocol.py live --side rust --host 111.229.247.189 --out bench\rust_live.json
+python scripts\bench_protocol.py compare bench\ref_live.json bench\rust_live.json
+```
+
+注意：
+
+- `decode --stage df` 在解码后再构造 DataFrame，衡量完整离线链路。
+- 跑 Rust 侧前需要 `set PYTHONPATH=python`，并把 **release** 编译产物
+  拷到 `python\easy_tdx\_core.pyd`（debug 构建会让 Rust 慢约 2 倍）。
+- 原 Python 包握手会多发一条 setup cmd3，多数服务器因此不供 K 线；
+  基准脚本会把两边的握手统一成 cmd1 + cmd2 以保证可比。
+- 部分服务器在返回一次 `security_list` 后会关闭连接，脚本对该协议
+  每次迭代重新建连。
+

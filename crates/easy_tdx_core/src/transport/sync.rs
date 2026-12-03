@@ -1,0 +1,307 @@
+use std::io::{Read, Write};
+use std::net::{TcpStream, ToSocketAddrs};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+use std::sync::{Arc, Mutex};
+use std::thread::{self, JoinHandle};
+use std::time::{Duration, Instant};
+
+use crate::codec::frame::{decompress_body, parse_header, HEADER_SIZE};
+use crate::commands::base::Command;
+use crate::commands::setup::{SETUP_CMD3, SETUP_COMMANDS};
+use crate::config::{get_best_host, get_port, get_timeout};
+use crate::error::{Result, TdxError};
+
+/// 心跳默认间隔（秒）。
+pub const DEFAULT_HEARTBEAT_INTERVAL: f64 = 15.0;
+/// 连续心跳失败多少次后放弃连接。
+const MAX_CONSECUTIVE_HEARTBEATS: u32 = 20;
+
+/// 同步 TCP 连接。
+///
+/// 底层 socket 以 `Arc<Mutex<_>>` 共享，使心跳线程与命令执行线程可以安全地
+/// 交替使用同一条连接（与原 Python 实现用 `threading.Lock` 的做法一致）。
+pub struct TdxConnection {
+    stream: Option<Arc<Mutex<TcpStream>>>,
+    host: String,
+    port: u16,
+    timeout: f64,
+    /// 最近一次命令执行时间（毫秒，自进程启动），心跳据此判断连接是否空闲。
+    last_active: Arc<AtomicU64>,
+    heartbeat_stop: Option<Arc<AtomicBool>>,
+    heartbeat_thread: Option<JoinHandle<()>>,
+}
+
+impl TdxConnection {
+    /// 连接服务器并完成握手（发送 setup 命令）。
+    pub fn connect(host: &str, port: u16, timeout: f64) -> Result<Self> {
+        let addr = (host, port)
+            .to_socket_addrs()
+            .map_err(|e| TdxError::Connection(format!("无法解析主机 {host}:{port}: {e}")))?
+            .next()
+            .ok_or_else(|| TdxError::Connection(format!("无法解析主机 {host}:{port}")))?;
+        let stream = TcpStream::connect_timeout(&addr, Duration::from_secs_f64(timeout))
+            .map_err(|e| TdxError::Connection(format!("无法连接 {host}:{port}: {e}")))?;
+        stream.set_read_timeout(Some(Duration::from_secs_f64(timeout)))?;
+        stream.set_write_timeout(Some(Duration::from_secs_f64(timeout)))?;
+        stream.set_nodelay(true).ok();
+
+        let conn = Self {
+            stream: Some(Arc::new(Mutex::new(stream))),
+            host: host.to_string(),
+            port,
+            timeout,
+            last_active: Arc::new(AtomicU64::new(now_millis())),
+            heartbeat_stop: None,
+            heartbeat_thread: None,
+        };
+        conn.send_setup()?;
+        Ok(conn)
+    }
+
+    /// 用默认配置连接（最佳主机 / 默认端口 / 默认超时）。
+    pub fn connect_default() -> Result<Self> {
+        Self::connect(&get_best_host(), get_port(), get_timeout())
+    }
+
+    pub fn host(&self) -> &str {
+        &self.host
+    }
+
+    pub fn port(&self) -> u16 {
+        self.port
+    }
+
+    pub fn timeout(&self) -> f64 {
+        self.timeout
+    }
+
+    /// 连接是否仍然可用。
+    pub fn is_connected(&self) -> bool {
+        self.stream.is_some()
+    }
+
+    fn stream(&self) -> Result<&Arc<Mutex<TcpStream>>> {
+        self.stream
+            .as_ref()
+            .ok_or_else(|| TdxError::Connection("连接已关闭".to_string()))
+    }
+
+    /// 发送 setup 命令并丢弃响应。
+    fn send_setup(&self) -> Result<()> {
+        for cmd in SETUP_COMMANDS {
+            self.write_all(cmd)?;
+            // 部分服务器对握手不返回内容，读取失败时忽略。
+            let _ = self.read_frame();
+        }
+        if crate::config::use_setup_cmd3() {
+            self.write_all(SETUP_CMD3)?;
+            let _ = self.read_frame();
+        }
+        Ok(())
+    }
+
+    fn write_all(&self, data: &[u8]) -> Result<()> {
+        let mut stream = self
+            .stream()?
+            .lock()
+            .map_err(|_| TdxError::Connection("连接锁已损坏".to_string()))?;
+        stream.write_all(data).map_err(io_to_connection)?;
+        stream.flush().map_err(io_to_connection)?;
+        Ok(())
+    }
+
+    /// 读取一帧响应并解压。
+    fn read_frame(&self) -> Result<Vec<u8>> {
+        let mut stream = self
+            .stream()?
+            .lock()
+            .map_err(|_| TdxError::Connection("连接锁已损坏".to_string()))?;
+        let mut header_buf = [0u8; HEADER_SIZE];
+        stream
+            .read_exact(&mut header_buf)
+            .map_err(io_to_connection)?;
+        let header = parse_header(&header_buf)?;
+        let mut raw_body = vec![0u8; header.zipsize as usize];
+        stream.read_exact(&mut raw_body).map_err(io_to_connection)?;
+        decompress_body(header, &raw_body)
+    }
+
+    /// 执行一条命令：发送请求，读取响应并解析。
+    pub fn execute<C: Command>(&self, cmd: &C) -> Result<C::Response> {
+        let request = cmd.build_request();
+        self.last_active.store(now_millis(), Ordering::Relaxed);
+        let mut stream = self
+            .stream()?
+            .lock()
+            .map_err(|_| TdxError::Connection("连接锁已损坏".to_string()))?;
+        stream.write_all(&request).map_err(io_to_connection)?;
+        stream.flush().map_err(io_to_connection)?;
+
+        let mut header_buf = [0u8; HEADER_SIZE];
+        stream
+            .read_exact(&mut header_buf)
+            .map_err(io_to_connection)?;
+        let header = parse_header(&header_buf)?;
+        let mut raw_body = vec![0u8; header.zipsize as usize];
+        stream.read_exact(&mut raw_body).map_err(io_to_connection)?;
+        let body = decompress_body(header, &raw_body)?;
+        cmd.parse_response(&body)
+    }
+
+    /// 关闭连接（并停止心跳线程）。
+    pub fn close(&mut self) {
+        self.stop_heartbeat();
+        // 释放最后一个 Arc 引用即关闭 socket。
+        self.stream = None;
+    }
+
+    /// 启动心跳线程：定期发送 setup 包保活（空闲时才会发）。
+    pub fn start_heartbeat(&mut self, interval: f64) {
+        if interval <= 0.0 {
+            return;
+        }
+        self.stop_heartbeat();
+
+        let Some(stream) = self.stream.clone() else {
+            return;
+        };
+        let stop = Arc::new(AtomicBool::new(false));
+        let stop_flag = Arc::clone(&stop);
+        let last_active = Arc::clone(&self.last_active);
+        let interval = Duration::from_secs_f64(interval);
+        let idle_ms = interval.as_millis() as u64;
+
+        let handle = thread::spawn(move || {
+            let mut consecutive: u32 = 0;
+            while !stop_flag.load(Ordering::Relaxed) {
+                if !sleep_interruptible(interval, &stop_flag) {
+                    break;
+                }
+                // 连接不空闲（刚执行过命令）时无需保活。
+                if now_millis().saturating_sub(last_active.load(Ordering::Relaxed)) <= idle_ms {
+                    consecutive = 0;
+                    continue;
+                }
+                let Ok(mut guard) = stream.lock() else {
+                    return;
+                };
+                if guard.write_all(SETUP_COMMANDS[0]).is_err() {
+                    break;
+                }
+                let mut header_buf = [0u8; HEADER_SIZE];
+                if guard.read_exact(&mut header_buf).is_err() {
+                    break;
+                }
+                let header = match parse_header(&header_buf) {
+                    Ok(h) => h,
+                    Err(_) => break,
+                };
+                if header.zipsize > 0 {
+                    let mut body = vec![0u8; header.zipsize as usize];
+                    if guard.read_exact(&mut body).is_err() {
+                        break;
+                    }
+                }
+                consecutive += 1;
+                if consecutive >= MAX_CONSECUTIVE_HEARTBEATS {
+                    break;
+                }
+            }
+        });
+
+        self.heartbeat_stop = Some(stop);
+        self.heartbeat_thread = Some(handle);
+    }
+
+    /// 停止心跳线程。
+    pub fn stop_heartbeat(&mut self) {
+        if let Some(stop) = self.heartbeat_stop.take() {
+            stop.store(true, Ordering::Relaxed);
+        }
+        if let Some(handle) = self.heartbeat_thread.take() {
+            let _ = handle.join();
+        }
+    }
+}
+
+impl Drop for TdxConnection {
+    fn drop(&mut self) {
+        self.stop_heartbeat();
+    }
+}
+
+/// 进程启动以来的毫秒数（用于心跳的空闲判断）。
+fn now_millis() -> u64 {
+    static START: std::sync::OnceLock<Instant> = std::sync::OnceLock::new();
+    let start = START.get_or_init(Instant::now);
+    start.elapsed().as_millis() as u64
+}
+
+/// 把 socket IO 错误转换为连接类错误（与原实现的"通信错误"语义一致）。
+fn io_to_connection(e: std::io::Error) -> TdxError {
+    TdxError::Connection(format!("通信错误: {e}"))
+}
+
+/// 睡眠指定时长；收到停止信号时提前返回 false。
+fn sleep_interruptible(total: Duration, stop: &AtomicBool) -> bool {
+    const STEP: Duration = Duration::from_millis(100);
+    let mut waited = Duration::ZERO;
+    while waited < total {
+        if stop.load(Ordering::Relaxed) {
+            return false;
+        }
+        let remaining = total - waited;
+        thread::sleep(remaining.min(STEP));
+        waited += STEP.min(remaining);
+    }
+    !stop.load(Ordering::Relaxed)
+}
+
+/// 测量连接到指定服务器并完成握手所需的时间（秒）；失败返回 `None`。
+pub fn ping_host(host: &str, port: u16, timeout: f64) -> Option<f64> {
+    let started = Instant::now();
+    match TdxConnection::connect(host, port, timeout) {
+        Ok(mut conn) => {
+            conn.close();
+            Some(started.elapsed().as_secs_f64())
+        }
+        Err(_) => None,
+    }
+}
+
+/// 并发测量多台服务器延迟，按延迟升序返回 `(host, latency)` 列表。
+pub fn ping_all(hosts: &[String], port: u16, timeout: f64) -> Vec<(String, f64)> {
+    let mut results: Vec<(String, f64)> = thread::scope(|scope| {
+        let handles: Vec<_> = hosts
+            .iter()
+            .map(|host| {
+                scope.spawn(move || ping_host(host, port, timeout).map(|t| (host.clone(), t)))
+            })
+            .collect();
+        handles
+            .into_iter()
+            .filter_map(|h| h.join().ok().flatten())
+            .collect()
+    });
+    results.sort_by(|a, b| a.1.partial_cmp(&b.1).unwrap_or(std::cmp::Ordering::Equal));
+    results
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn connect_invalid_host_is_error() {
+        assert!(TdxConnection::connect("127.0.0.1", 1, 0.2).is_err());
+    }
+
+    #[test]
+    fn sleep_interruptible_stops_early() {
+        let stop = AtomicBool::new(false);
+        stop.store(true, Ordering::Relaxed);
+        let started = Instant::now();
+        assert!(!sleep_interruptible(Duration::from_secs(5), &stop));
+        assert!(started.elapsed() < Duration::from_secs(1));
+    }
+}
