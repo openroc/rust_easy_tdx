@@ -7,6 +7,7 @@ Rust core for the `easy-tdx` protocol, with an optional Python layer for pandas/
 - `crates/easy_tdx_core`: pure Rust codec, commands, models, config, transport.
 - `crates/easy_tdx_py`: PyO3 extension module `_core`.
 - `python/easy_tdx`: Python wrapper that converts Rust records to pandas DataFrames.
+- `examples`: one runnable sample per public interface (see `examples/README.md`).
 - `tests/fixtures`: protocol golden samples copied from `easy_tdx`.
 
 ## Status
@@ -110,6 +111,19 @@ Implemented:
 All protocol fields produced by Rust match the Python reference on the recorded
 fixtures; Python-only extension fields (`industry_tdx`, `industry_sw`) are
 returned as empty strings for DataFrame compatibility.
+
+### Examples
+
+`examples/` holds one runnable script per public interface, grouped by domain
+(`01_connection`, `02_market_info`, `03_kline`, ... `14_indicator`).
+See `examples/README.md` for the full index.
+
+```bash
+python examples/03_kline/security_bars.py
+```
+
+`python/tests/test_examples.py` statically checks every sample (syntax,
+imported names, client methods) so they cannot rot.
 
 ### DataFrame schema
 

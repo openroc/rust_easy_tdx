@@ -11,6 +11,10 @@ python/easy_tdx/_core.*
 .venv/
 venv/
 
+# 示例脚本的下载产物
+examples/**/downloads/
+downloads/
+
 # Rust 工具链产物
 **/*.rs.bk
 *.pdb
