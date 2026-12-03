@@ -3,12 +3,14 @@
 //! 与标准 `TdxClient` 的区别：
 //!   * 候选节点来自 `config::get_ex_hosts()`（MAC EX 模式为 `config::get_mac_ex_hosts()`）；
 //!   * 默认端口 7727；
-//!   * 连接建立后不做 setup 握手。
+//!   * 连接建立后不做 setup 握手，但必须先发一次登录命令（msg 0x2454），
+//!     否则服务器除 `get_instrument_count` 外的命令一律不应答。
 
 use std::thread;
 use std::time::Duration;
 
 use crate::commands::base::Command;
+use crate::commands::ex::login::MacExLoginCmd;
 use crate::config::{
     get_best_ex_host, get_ex_hosts, get_mac_ex_hosts, get_timeout, save_best_ex_host,
     save_best_mac_ex_host,
@@ -66,43 +68,29 @@ impl ExTdxClient {
         } else {
             Vec::new()
         };
-        let connect = |h: &str| -> Result<ExConnection> {
-            if mac_ex_mode {
-                ExConnection::connect_mac(h, port, timeout)
-            } else {
-                ExConnection::connect(h, port, timeout)
-            }
+        let mut client = Self {
+            host: host.to_string(),
+            port,
+            timeout,
+            conn: None,
+            auto_reconnect: true,
+            known_hosts,
+            failover,
+            mac_ex_mode,
         };
-        match connect(host) {
-            Ok(conn) => Ok(Self {
-                host: host.to_string(),
-                port,
-                timeout,
-                conn: Some(conn),
-                auto_reconnect: true,
-                known_hosts,
-                failover,
-                mac_ex_mode,
-            }),
+        match client.connect() {
+            Ok(()) => Ok(client),
             Err(err) => {
                 if !failover {
                     return Err(err);
                 }
-                for candidate in &known_hosts {
-                    if candidate == host {
+                for candidate in client.known_hosts.clone() {
+                    if candidate == client.host {
                         continue;
                     }
-                    if let Ok(conn) = connect(candidate) {
-                        return Ok(Self {
-                            host: candidate.clone(),
-                            port,
-                            timeout,
-                            conn: Some(conn),
-                            auto_reconnect: true,
-                            known_hosts,
-                            failover,
-                            mac_ex_mode,
-                        });
+                    client.host = candidate;
+                    if client.connect().is_ok() {
+                        return Ok(client);
                     }
                 }
                 Err(err)
@@ -194,6 +182,10 @@ impl ExTdxClient {
     }
 
     /// 建立连接（已连接时先关闭旧连接）。
+    ///
+    /// 连接成功后立即执行一次登录（msg 0x2454）：扩展行情服务器在未登录的
+    /// 会话里只会应答 `get_instrument_count`，其余命令既不返回也不报错。
+    /// 断线重连同样会重新登录。
     pub fn connect(&mut self) -> Result<()> {
         self.close();
         let conn = if self.mac_ex_mode {
@@ -201,6 +193,8 @@ impl ExTdxClient {
         } else {
             ExConnection::connect(&self.host, self.port, self.timeout)?
         };
+        conn.execute(&MacExLoginCmd)
+            .map_err(|err| TdxError::Connection(format!("扩展行情登录失败: {err}")))?;
         self.conn = Some(conn);
         Ok(())
     }

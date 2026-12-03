@@ -179,6 +179,26 @@ with MacExClient() as c:
 与原实现一致；`easy_tdx.ex._hk_transaction` 负责港股逐笔的协议路由
 （issue #14：港股走 `0x23FC` / `0x2406`，其余市场走 MAC `0x122F`）。
 
+#### ex 协议必须先登录（与原实现的差异）
+
+扩展行情服务器（端口 7727）要求连接建立后先发一次登录命令（msg `0x2454`）。
+**未登录的会话里服务器只会应答 `get_instrument_count`，其余命令既不返回也不
+报错**（表现为读超时）。原 `easy_tdx` 实现没有发这条登录命令，因此它的 ex
+客户端除 `get_instrument_count` 外全部不可用。
+
+本项目在 Rust 层的连接阶段自动完成登录（`ExTdxClient::connect()`），断线
+重连后也会重新登录，因此 `ExTdxClient` / `MacExClient` 的全部命令都可用：
+
+```text
+$ python scripts/test_ex_from_connect_cfg.py --cfg S:\win-apps\new_tdx\connect.cfg
+[DSHOST] 节点数: 16  端口: [7727]  主站序号: 9
+...
+合计成功 176 / 176
+```
+
+`scripts/test_ex_from_connect_cfg.py` 会直接解析通达信客户端的 `connect.cfg`
+（`[DSHOST]` 段 = 扩展行情节点），逐个测速并跑一遍全部 ex 命令。
+
 离线解析助手放在 `easy_tdx.ex`（不占用顶层名字，避免与 A 股侧的
 `*_from_bytes` 冲突）：`markets_from_bytes` / `instrument_count_from_bytes` /
 `instrument_info_from_bytes` / `instrument_quote_from_bytes` /
@@ -380,6 +400,7 @@ maturin develop
 | `scripts/compare_live_exceptions.py` | 异常类型（实盘） |
 | `scripts/compare_live_ex.py` | 扩展行情 ex 协议（实盘） |
 | `scripts/compare_live_mac.py` | MAC 协议（实盘） |
+| `scripts/test_ex_from_connect_cfg.py` | 从通达信 `connect.cfg` 读 ex 节点并逐个测试 |
 
 ```powershell
 $env:PYTHONPATH = "H:\open-source\easy_tdx\src"

@@ -119,6 +119,9 @@ def _to_date(value: Any) -> date | None:
 class ExTdxClient:
     """同步扩展行情客户端（期货、港股、外股等，端口 7727）。
 
+    连接建立后会自动完成一次登录（msg 0x2454）；未登录的会话里服务器只应答
+    ``get_instrument_count``，其余命令既不返回也不报错。
+
     使用示例::
 
         with ExTdxClient("61.152.107.141") as c:
@@ -398,7 +401,7 @@ class MacExClient:
         return self._port
 
     def _core_client(self) -> Any:
-        """惰性创建底层客户端（连接后自动执行 MAC EX 登录）。"""
+        """惰性创建底层客户端（连接后由 Rust 层自动完成 MAC EX 登录）。"""
         if self._client is None:
             client = _core.ExTdxClient(
                 self._host,
@@ -408,12 +411,11 @@ class MacExClient:
                 False,
                 True,
             )
-            client.login()
             self._client = client
         return self._client
 
     def connect(self) -> None:
-        """建立连接并登录。"""
+        """建立连接（Rust 层会在连接后自动登录）。"""
         self._core_client()
 
     def close(self) -> None:
@@ -426,10 +428,8 @@ class MacExClient:
         self.close()
 
     def ensure_connected(self) -> None:
-        """验证连接存活，断线则自动重建并重新登录。"""
-        client = self._core_client()
-        client.ensure_connected()
-        client.login()
+        """验证连接存活，断线则自动重建（重建后 Rust 层会重新登录）。"""
+        self._core_client().ensure_connected()
 
     def is_connected(self) -> bool:
         """当前是否持有可用连接。"""

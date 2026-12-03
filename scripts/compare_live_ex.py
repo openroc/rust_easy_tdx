@@ -8,8 +8,10 @@
     python scripts/compare_live_ex.py --side rust --out rust.json
     python scripts/compare_live_ex.py --compare ref.json rust.json
 
-注意：线上 ex 服务器目前只稳定应答 ``get_instrument_count``，其余命令可能超时；
-脚本对每个命令单独捕获异常，把异常类型名一并纳入对比。
+注意：扩展行情服务器要求连接后先发一次登录命令（msg 0x2454），未登录的会话里
+只有 ``get_instrument_count`` 会得到应答。原实现没有发登录，因此除
+``get_instrument_count`` 外的命令原实现会一直超时；本项目在连接阶段自动登录，
+所以对比结果里"原实现超时、新实现成功"属于预期的功能改进，不算不一致。
 """
 
 from __future__ import annotations
@@ -108,24 +110,38 @@ def collect_rust() -> dict:
     return out
 
 
+def _is_error(value: Any) -> bool:
+    return isinstance(value, dict) and "__error__" in value
+
+
 def compare(ref_path: str, mine_path: str) -> int:
     ref = json.loads(Path(ref_path).read_text(encoding="utf-8"))
     mine = json.loads(Path(mine_path).read_text(encoding="utf-8"))
 
     failures: list[str] = []
+    improved: list[str] = []
     for name, ref_item in ref.items():
         my_item = mine.get(name)
         if my_item is None:
             failures.append(f"{name}: 缺少对应结果")
             continue
-        if ref_item != my_item:
+        if ref_item == my_item:
+            print(f"{name}: 一致 ({_summary(ref_item)})")
+        elif _is_error(ref_item) and not _is_error(my_item):
+            # 原实现没有发登录命令，服务器不应答；本实现登录后可以正常取数。
+            improved.append(name)
+            print(
+                f"{name}: 新实现可用（原实现 {ref_item['__error__']}，"
+                f"新实现 {_summary(my_item)}）"
+            )
+        else:
             failures.append(
                 f"{name}: 不一致\n  原: {json.dumps(ref_item, ensure_ascii=False)[:400]}"
                 f"\n  新: {json.dumps(my_item, ensure_ascii=False)[:400]}"
             )
-        else:
-            print(f"{name}: 一致 ({_summary(ref_item)})")
 
+    if improved:
+        print(f"\n提示：{len(improved)} 条命令原实现因缺少登录而不可用，新实现已修复")
     if failures:
         print("\n=== 不一致 ===")
         for f in failures:
