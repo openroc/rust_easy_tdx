@@ -47,6 +47,10 @@ jobs:
     steps:
       - uses: actions/checkout@v4
 
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.13'
+
       - name: Build manylinux wheels
         run: |
           set -uo pipefail
@@ -99,9 +103,20 @@ jobs:
       - name: Smoke test
         shell: bash
         run: |
-          python -m pip install "pandas>=2.0,<3" "numpy>=1.23"
-          python -m pip install --no-index --no-deps --force-reinstall --find-links=dist easy-tdx-rust
-          python -c "import easy_tdx; from easy_tdx import TdxClient; print(easy_tdx.__file__)"
+          set -uo pipefail
+          python -V || { echo "::error::runner 上没有 python"; exit 1; }
+          python -m pip install "pandas>=2.0,<3" "numpy>=1.23" > smoke-deps.log 2>&1 || {
+            echo "::error::装依赖失败：$(tail -c 2000 smoke-deps.log | tr '\n' ' ')"
+            exit 1
+          }
+          python -m pip install --no-index --no-deps --force-reinstall --find-links=dist easy-tdx-rust > smoke-wheel.log 2>&1 || {
+            echo "::error::装 wheel 失败：$(tail -c 2000 smoke-wheel.log | tr '\n' ' ')"
+            exit 1
+          }
+          python -c "import easy_tdx; from easy_tdx import TdxClient; print(easy_tdx.__file__)" 2>&1 | tee smoke-import.log || {
+            echo "::error::import 失败：$(tail -c 2000 smoke-import.log | tr '\n' ' ')"
+            exit 1
+          }
 
       - uses: actions/upload-artifact@v4
         with:
