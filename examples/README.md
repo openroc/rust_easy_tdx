@@ -168,6 +168,7 @@ python examples/03_kline/security_bars.py
 | --- | --- |
 | `async_tdx_client.py` | `AsyncTdxClient`（`async with` / `await get_*`） |
 | `async_mac_client.py` | `AsyncMacClient` / `AsyncUnifiedTdxClient` |
+| `async_ex_client.py` | `AsyncExTdxClient` / `AsyncMacExClient`（扩展行情协议） |
 | `async_concurrency.py` | 多客户端并发取数（`asyncio.gather`） |
 
 ## 约定

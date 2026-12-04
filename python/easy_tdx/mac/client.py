@@ -1175,7 +1175,7 @@ class AsyncMacClient(AsyncClientBase):
     串行执行；断线时 Rust 后端会按退避序列自动重连。
 
     底层是 Rust 扩展模块里的 **tokio 真异步**客户端：``await`` 期间 socket IO
-    由 tokio 的反应器驱动，不占用线程。
+    由扩展模块自带的 tokio 多线程运行时完成，不阻塞调用方线程。
 
     ``from_best_host`` / ``ping_all`` 仍是同步方法（节点测速本身就是阻塞
     调用，参考实现也是如此），建议在协程外调用。
@@ -1261,6 +1261,10 @@ class AsyncMacClient(AsyncClientBase):
     # ------------------------------------------------------------------ #
     # 连接管理
     # ------------------------------------------------------------------ #
+
+    async def connect(self) -> None:
+        """建立连接（已连接时先关闭旧连接，与 :meth:`MacClient.connect` 一致）。"""
+        await self._inner.connect()
 
     @property
     def host(self) -> str:

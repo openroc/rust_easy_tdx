@@ -20,8 +20,9 @@ import sys
 import unittest
 
 from easy_tdx.client import AsyncTdxClient, TdxClient
-from easy_tdx.ex.client import AsyncExTdxClient, AsyncMacExClient
-from easy_tdx.mac.client import AsyncMacClient
+from easy_tdx.ex.client import AsyncExTdxClient, AsyncMacExClient, ExTdxClient, MacExClient
+from easy_tdx.exceptions import TdxConnectionError
+from easy_tdx.mac.client import AsyncMacClient, MacClient
 from easy_tdx.models import Market
 from easy_tdx.unified import AsyncUnifiedTdxClient, UnifiedTdxClient
 
@@ -125,6 +126,50 @@ class TestAsyncApiSurface(unittest.TestCase):
                 self.assertTrue(callable(cls.download_file))
                 self.assertTrue(callable(cls.get_goods_list))
 
+    def test_unified_async_methods_are_coroutines(self):
+        """统一客户端的异步代理必须真的是协程（代理是动态生成的，容易写错）。"""
+        for name in (
+            "get_stock_kline",
+            "get_stock_quotes",
+            "goods_kline",
+            "goods_quotes",
+            "download_file",
+            "get_goods_list",
+        ):
+            with self.subTest(method=name):
+                self.assertTrue(
+                    inspect.iscoroutinefunction(getattr(AsyncUnifiedTdxClient, name)),
+                    f"AsyncUnifiedTdxClient.{name} 应当是协程",
+                )
+
+    def test_async_signatures_match_sync_clients(self):
+        """异步方法的参数名 / 顺序 / 默认值必须与同步版逐字一致。"""
+        pairs = (
+            (AsyncTdxClient, TdxClient),
+            (AsyncMacClient, MacClient),
+            (AsyncExTdxClient, ExTdxClient),
+            (AsyncMacExClient, MacExClient),
+        )
+
+        def params(func):
+            return [
+                (p.name, p.kind, p.default)
+                for p in inspect.signature(func).parameters.values()
+            ]
+
+        for async_cls, sync_cls in pairs:
+            with self.subTest(client=async_cls.__name__):
+                for name, sync_func in inspect.getmembers(sync_cls, callable):
+                    if name.startswith("_"):
+                        continue
+                    async_func = getattr(async_cls, name, None)
+                    self.assertIsNotNone(async_func, f"{async_cls.__name__} 缺少 {name}")
+                    self.assertEqual(
+                        params(sync_func),
+                        params(async_func),
+                        f"{async_cls.__name__}.{name} 的签名与同步版不一致",
+                    )
+
     def test_async_clients_use_rust_async_backend(self):
         """异步客户端必须直接使用 Rust 的 tokio 异步客户端（而不是线程池包装）。"""
         from easy_tdx import _core
@@ -214,6 +259,111 @@ class TestAsyncClientAgainstMockServer(unittest.TestCase):
                     await client.close()
 
             self.assertEqual(list(asyncio.run(run())), [_EXPECTED_COUNT] * 3)
+        finally:
+            server.close()
+
+
+class TestAsyncErrorPaths(unittest.TestCase):
+    """异步客户端的错误路径：连接失败 / 服务器静默 / 握手被截断。"""
+
+    def test_connect_failure_raises_connection_error(self):
+        """连不上时必须抛 ``TdxConnectionError``（而不是静默返回）。"""
+        import socket
+
+        sock = socket.socket()
+        sock.bind(("127.0.0.1", 0))
+        port = sock.getsockname()[1]
+        sock.close()  # 端口随即关闭：连接会被拒绝
+
+        async def run():
+            client = AsyncTdxClient(
+                host="127.0.0.1",
+                port=port,
+                timeout=1.0,
+                auto_reconnect=False,
+                heartbeat_interval=0,
+                strict_host=True,
+            )
+            try:
+                with self.assertRaises(TdxConnectionError):
+                    await client.get_security_count(Market.SH)
+                return await client.is_connected()
+            finally:
+                await client.close()
+
+        self.assertFalse(asyncio.run(run()), "连接失败后 is_connected 必须为 False")
+
+    def test_ensure_connected_raises_on_dead_server(self):
+        """服务器已死时 ``ensure_connected()`` 必须抛错，不能假装成功。"""
+        import socket
+
+        sock = socket.socket()
+        sock.bind(("127.0.0.1", 0))
+        port = sock.getsockname()[1]
+        sock.close()
+
+        async def run():
+            client = AsyncTdxClient(
+                host="127.0.0.1",
+                port=port,
+                timeout=1.0,
+                auto_reconnect=False,
+                heartbeat_interval=0,
+                strict_host=True,
+            )
+            try:
+                with self.assertRaises(TdxConnectionError):
+                    await client.ensure_connected()
+            finally:
+                await client.close()
+
+        asyncio.run(run())
+
+    def test_silent_server_times_out(self):
+        """服务器完全不回应时必须超时失败（不能永久挂起）。"""
+        server = _MockServer("silent")
+        try:
+
+            async def run():
+                client = AsyncTdxClient(
+                    host="127.0.0.1",
+                    port=server.port,
+                    timeout=1.0,
+                    auto_reconnect=False,
+                    heartbeat_interval=0,
+                    strict_host=True,
+                )
+                try:
+                    with self.assertRaises(TdxConnectionError):
+                        await client.get_security_count(Market.SH)
+                finally:
+                    await client.close()
+
+            asyncio.run(run())
+        finally:
+            server.close()
+
+    def test_truncated_handshake_is_rejected(self):
+        """握手响应被截断时必须判定连接失败（流已错位）。"""
+        server = _MockServer("truncated")
+        try:
+
+            async def run():
+                client = AsyncTdxClient(
+                    host="127.0.0.1",
+                    port=server.port,
+                    timeout=2.0,
+                    auto_reconnect=False,
+                    heartbeat_interval=0,
+                    strict_host=True,
+                )
+                try:
+                    with self.assertRaises(TdxConnectionError):
+                        await client.get_security_count(Market.SH)
+                finally:
+                    await client.close()
+
+            asyncio.run(run())
         finally:
             server.close()
 

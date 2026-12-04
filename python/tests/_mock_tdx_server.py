@@ -31,6 +31,12 @@ _SETUP_REQUEST_SIZE = 13
 # security_count 命令的字节数（12 字节头 + 2 字节市场 + 4 字节校验）。
 _COUNT_REQUEST_SIZE = 18
 
+# security_count 请求的固定头部与校验位（与 Rust 侧 GetSecurityCountCmd 一致）。
+_COUNT_HEADER = bytes(
+    [0x0C, 0x0C, 0x18, 0x6C, 0x00, 0x01, 0x08, 0x00, 0x08, 0x00, 0x4E, 0x04]
+)
+_COUNT_TRAILER = bytes([0x75, 0xC7, 0x33, 0x01])
+
 
 def _empty_frame() -> bytes:
     """构造一个合法的空响应帧（无压缩、无数据）。"""
@@ -91,7 +97,11 @@ def _truncated(conn: socket.socket) -> None:
 
 
 def _count(conn: socket.socket) -> None:
-    """回应握手，随后对每个 security_count 请求返回固定计数。"""
+    """回应握手，随后对每个 security_count 请求返回固定计数。
+
+    会**校验请求内容**：头部、市场与校验字节必须正确，否则直接断开连接，
+    让测试立刻失败（否则任意 18 字节都能蒙混过关，测不出「请求字节是否正确」）。
+    """
     conn.settimeout(30.0)
     for _ in range(2):
         if _recv_exact(conn, _SETUP_REQUEST_SIZE) is None:
@@ -103,12 +113,27 @@ def _count(conn: socket.socket) -> None:
     count = struct.pack("<H", 26885)
     frame = struct.pack("<IIIHH", 0, 0, 0, len(count), len(count)) + count
     while True:
-        if _recv_exact(conn, _COUNT_REQUEST_SIZE) is None:
+        request = _recv_exact(conn, _COUNT_REQUEST_SIZE)
+        if request is None:
+            return
+        if not _is_valid_count_request(request):
             return
         try:
             conn.sendall(frame)
         except OSError:
             return
+
+
+def _is_valid_count_request(request: bytes) -> bool:
+    """校验 security_count 请求：12 字节头 + 2 字节市场 + 4 字节校验位。"""
+    if len(request) != _COUNT_REQUEST_SIZE:
+        return False
+    if request[:12] != _COUNT_HEADER:
+        return False
+    # 市场：0=深圳、1=上海。
+    if request[12:14] not in (b"\x00\x00", b"\x01\x00"):
+        return False
+    return request[14:] == _COUNT_TRAILER
 
 
 def _silent(conn: socket.socket) -> None:

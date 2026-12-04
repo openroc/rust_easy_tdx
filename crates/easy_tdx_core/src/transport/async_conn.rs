@@ -281,10 +281,12 @@ impl AsyncTdxConnection {
     /// 关闭连接（并停止心跳任务）。
     pub async fn close(&mut self) {
         self.mark_broken();
-        self.stop_heartbeat();
+        // 心跳任务持有 stream 的引用：必须等它真正结束（abort 生效），
+        // socket 才能被释放，`await close()` 返回后连接才算真的关掉。
+        if let Some(task) = self.stop_heartbeat() {
+            let _ = task.await;
+        }
         if let Some(stream) = self.stream.take() {
-            // 能拿到锁就立即 shutdown；拿不到说明心跳任务正阻塞在读上，
-            // 它会在读超时（≤5 秒）后自行退出。
             if let Ok(mut guard) = stream.try_lock() {
                 let _ = guard.shutdown().await;
             }
@@ -293,11 +295,17 @@ impl AsyncTdxConnection {
     }
 
     /// 启动心跳任务：定期发送 setup 包保活（空闲时才会发）。
+    ///
+    /// 已经在运行时**不重启**：重启需要 abort 旧任务，而 abort 可能正好打断
+    /// 写包（服务端会收到半截 setup 包，导致协议流错位）。心跳间隔在
+    /// 建连时确定；要换间隔请重新建连。
     pub fn start_heartbeat(&mut self, interval: f64) {
         if !interval.is_finite() || interval <= 0.0 {
             return;
         }
-        self.stop_heartbeat();
+        if self.heartbeat_task.is_some() {
+            return;
+        }
 
         let Some(stream) = self.stream.clone() else {
             return;
@@ -320,6 +328,12 @@ impl AsyncTdxConnection {
                 Ok(d) => d,
                 Err(_) => return,
             };
+        // 写包也必须有时限：tokio 的 socket 没有 SO_SNDTIMEO，服务器不收数据
+        // 时 write_all 会一直挂起并占着连接锁，导致所有业务命令无限期等待。
+        let heartbeat_write_timeout = match timeout_duration(self.timeout) {
+            Ok(d) => d,
+            Err(_) => return,
+        };
 
         let task = tokio::spawn(async move {
             let mut consecutive: u32 = 0;
@@ -337,7 +351,15 @@ impl AsyncTdxConnection {
                     continue;
                 }
                 let mut guard = stream.lock().await;
-                if guard.write_all(SETUP_COMMANDS[0]).await.is_err() {
+                let wrote = matches!(
+                    tokio::time::timeout(
+                        heartbeat_write_timeout,
+                        guard.write_all(SETUP_COMMANDS[0])
+                    )
+                    .await,
+                    Ok(Ok(()))
+                );
+                if !wrote {
                     broken.store(true, Ordering::Relaxed);
                     break;
                 }
@@ -384,7 +406,9 @@ impl AsyncTdxConnection {
     }
 
     /// 停止心跳任务。
-    pub fn stop_heartbeat(&mut self) {
+    ///
+    /// 返回被中止的任务句柄（调用方可以 `await` 它，确认任务真正结束）。
+    pub fn stop_heartbeat(&mut self) -> Option<JoinHandle<()>> {
         if let Some(stop) = self.heartbeat_stop.take() {
             stop.store(true, Ordering::Relaxed);
         }
@@ -394,13 +418,16 @@ impl AsyncTdxConnection {
         if let Some(task) = self.heartbeat_task.take() {
             // 立刻取消：任务可能正阻塞在读上，不能让 close() 等它退出。
             task.abort();
+            return Some(task);
         }
+        None
     }
 }
 
 impl Drop for AsyncTdxConnection {
     fn drop(&mut self) {
-        self.stop_heartbeat();
+        // Drop 里不能 await：直接中止任务，socket 随引用计数归零而释放。
+        let _ = self.stop_heartbeat();
     }
 }
 
@@ -435,16 +462,26 @@ async fn read_full(
 }
 
 /// 读满缓冲区（业务命令路径用；读不满即报错并标记连接损坏）。
+///
+/// 超时按**每次读**计算（与同步实现的 socket 读超时语义一致），不是整块
+/// 响应的总预算：服务器分多次慢慢吐数据时，同步版会继续等，异步版也必须
+/// 一样，否则两边行为会漂移。
 async fn read_exact(
     stream: &mut TcpStream,
     buf: &mut [u8],
     timeout: Duration,
 ) -> std::io::Result<()> {
-    match tokio::time::timeout(timeout, stream.read_exact(buf)).await {
-        Ok(Ok(_)) => Ok(()),
-        Ok(Err(e)) => Err(e),
-        Err(_) => Err(std::io::Error::from(std::io::ErrorKind::TimedOut)),
+    let mut read = 0usize;
+    while read < buf.len() {
+        match tokio::time::timeout(timeout, stream.read(&mut buf[read..])).await {
+            Ok(Ok(0)) => return Err(std::io::Error::from(std::io::ErrorKind::UnexpectedEof)),
+            Ok(Ok(n)) => read += n,
+            Ok(Err(e)) if e.kind() == ErrorKind::Interrupted => continue,
+            Ok(Err(e)) => return Err(e),
+            Err(_) => return Err(std::io::Error::from(std::io::ErrorKind::TimedOut)),
+        }
     }
+    Ok(())
 }
 
 /// 把 socket IO 错误转换为连接类错误。
@@ -486,11 +523,8 @@ mod tests {
     use super::*;
     use std::io::{Read, Write};
     use std::net::TcpListener;
-    use std::sync::Mutex as StdMutex;
+    use std::sync::mpsc;
     use std::thread;
-
-    /// mock 服务器记录的请求：外层按连接分组，内层是该连接收到的字节块。
-    type RecordedRequests = Vec<Vec<u8>>;
 
     /// 最小可用的命令（用于测试连接层）。
     struct DummyCmd;
@@ -509,12 +543,13 @@ mod tests {
 
     /// 记录每个连接收到的全部请求字节，并对每次请求回一个空帧。
     ///
-    /// 返回值里的每一项对应一次连接，项内是该连接收到的请求序列。
-    fn spawn_recording_server(conns: usize) -> (String, u16, Arc<StdMutex<Vec<RecordedRequests>>>) {
+    /// 用 channel 而不是共享 Vec：连接处理完就立刻通知，测试不必猜测服务端
+    /// 线程什么时候把记录写进去（那个时间点与客户端 `close()` 之间的竞态会让
+    /// 测试偶发失败）。
+    fn spawn_recording_server(conns: usize) -> (String, u16, mpsc::Receiver<Vec<u8>>) {
         let listener = TcpListener::bind("127.0.0.1:0").unwrap();
         let port = listener.local_addr().unwrap().port();
-        let log: Arc<StdMutex<Vec<RecordedRequests>>> = Arc::new(StdMutex::new(Vec::new()));
-        let log_clone = Arc::clone(&log);
+        let (tx, rx) = mpsc::channel();
         thread::spawn(move || {
             for _ in 0..conns {
                 let Ok((mut stream, _)) = listener.accept() else {
@@ -522,12 +557,12 @@ mod tests {
                 };
                 let _ = stream.set_read_timeout(Some(Duration::from_millis(500)));
                 let mut buf = [0u8; 64];
-                let mut chunks: Vec<Vec<u8>> = Vec::new();
+                let mut bytes: Vec<u8> = Vec::new();
                 loop {
                     match stream.read(&mut buf) {
                         Ok(0) => break,
                         Ok(n) => {
-                            chunks.push(buf[..n].to_vec());
+                            bytes.extend_from_slice(&buf[..n]);
                             let frame = empty_frame();
                             if stream.write_all(&frame).is_err() {
                                 break;
@@ -536,10 +571,10 @@ mod tests {
                         Err(_) => break,
                     }
                 }
-                log_clone.lock().unwrap().push(chunks);
+                let _ = tx.send(bytes);
             }
         });
-        ("127.0.0.1".to_string(), port, log)
+        ("127.0.0.1".to_string(), port, rx)
     }
 
     /// 空响应帧（16 字节帧头，帧体为空）。
@@ -563,7 +598,7 @@ mod tests {
     /// 异步连接发出的字节必须与同步连接**完全一致**（握手 + 业务命令）。
     #[tokio::test]
     async fn async_connection_sends_same_bytes_as_sync() {
-        let (host, port, log) = spawn_recording_server(2);
+        let (host, port, rx) = spawn_recording_server(2);
 
         // 同步连接
         {
@@ -579,21 +614,29 @@ mod tests {
             conn.close().await;
         }
 
-        let recorded = log.lock().unwrap().clone();
-        assert_eq!(recorded.len(), 2, "两次连接都应被记录: {recorded:?}");
-        assert_eq!(
-            recorded[0], recorded[1],
-            "异步连接发出的字节与同步连接不一致"
-        );
-        // 握手 2 条 setup 命令 + 1 条业务命令。
-        assert_eq!(recorded[0].len(), 3, "请求条数不对: {recorded:?}");
-        assert_eq!(recorded[0][0], SETUP_COMMANDS[0].to_vec());
-        assert_eq!(recorded[0][1], SETUP_COMMANDS[1].to_vec());
+        let first = rx
+            .recv_timeout(Duration::from_secs(5))
+            .expect("第一次连接应被记录");
+        let second = rx
+            .recv_timeout(Duration::from_secs(5))
+            .expect("第二次连接应被记录");
+        assert_eq!(first, second, "异步连接发出的字节与同步连接不一致");
+        // 握手（2 条 setup 命令，可选的 cmd3）+ 1 条业务命令。
+        let mut expected: Vec<u8> = Vec::new();
+        for cmd in SETUP_COMMANDS {
+            expected.extend_from_slice(cmd);
+        }
+        if crate::config::use_setup_cmd3() {
+            expected.extend_from_slice(SETUP_CMD3);
+        }
+        expected.extend_from_slice(&[0u8; 16]);
+        assert_eq!(first, expected, "请求字节不对");
     }
 
-    /// 服务器不回 setup 时，握手不应把连接判死（与同步实现一致）。
+    /// 服务器完全不应答时，握手不应把连接判死（与同步实现一致），
+    /// 但随后的业务命令必须在超时内失败，不能永久挂起。
     #[tokio::test]
-    async fn silent_server_still_allows_commands() {
+    async fn silent_server_connects_but_commands_time_out() {
         let listener = TcpListener::bind("127.0.0.1:0").unwrap();
         let port = listener.local_addr().unwrap().port();
         thread::spawn(move || {
@@ -614,6 +657,14 @@ mod tests {
             .await
             .unwrap();
         assert!(conn.is_connected());
+
+        // 静默服务器不会回应命令：必须在超时内报错，而不是一直挂着。
+        let result = tokio::time::timeout(Duration::from_secs(5), conn.execute(&DummyCmd)).await;
+        assert!(
+            result.is_ok() && result.unwrap().is_err(),
+            "静默服务器下命令必须在超时内失败"
+        );
+
         conn.close().await;
     }
 }

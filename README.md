@@ -111,7 +111,8 @@ Implemented:
   - `TdxClient.connect()`
 
 未移植：原实现的 `offline` / `factor` / `screen` / `chanlun` / `backtest` /
-`portfolio` / `realtime` / `cli` / `web` 子系统。
+`portfolio` / `realtime` / `cli` / `web` 子系统，以及公开的 `easy_tdx.codec`
+包（帧头解析与价格编解码在本项目里是私有实现 `_codec.py`，不作为公开 API 暴露）。
 
 All protocol fields produced by Rust match the Python reference on the recorded
 fixtures; Python-only extension fields (`industry_tdx`, `industry_sw`) are
@@ -243,15 +244,19 @@ asyncio.run(main())
 
 语义与参考实现一致：
 
-* 所有 `get_*` 方法都是协程；`connect()` / `close()` 也是协程，支持 `async with`；
-* `from_best_host()` / `ping_all()` 仍是**同步**方法（节点测速本身就是阻塞调用）；
+* 所有 `get_*` 方法都是协程；`connect()` / `close()` / `disconnect()` /
+  `ensure_connected()` / `is_connected()` 也是协程（`is_connected` 必须 `await`，
+  否则拿到的是协程对象，恒为真），支持 `async with`；
+* `from_best_host()` / `ping_all()` 仍是**同步**方法（节点测速本身就是阻塞调用，
+  会阻塞事件循环，建议放到 `asyncio.to_thread()` 里或协程外执行）；
 * 同一个客户端的并发调用在连接内串行执行（由 Rust 层的连接锁保证）。
 
 > 实现方式：Rust 内核提供基于 **tokio 的真异步传输层**（`crates/easy_tdx_core/src/transport/async_conn.rs`
 > / `async_ex.rs`），PyO3 侧用 `experimental-async` 把 `async fn` 暴露成 Python 协程。
-> `await` 期间 socket IO 由 tokio 的反应器驱动，**不占用线程、不使用线程池**，
-> 多个连接可以挂在同一个事件循环上。协议行为（请求字节、握手流程、超时语义、
-> 断线重连与故障转移）与同步内核完全一致。
+> `await` 期间**不阻塞调用方线程**（不占 GIL），socket IO 由扩展模块自带的
+> tokio 多线程运行时完成（该运行时自带一组 worker 线程，与参考实现「单事件循环
+> 线程」不同）；数据请求不会为每次调用分配线程，也不需要线程池。协议行为
+> （请求字节、握手流程、超时语义、断线重连与故障转移）与同步内核完全一致。
 
 ### 扩展行情（ex 协议）与 MAC 协议
 
@@ -482,7 +487,11 @@ is a deliberate deviation (see the table below).
 | mac 报价列表分页 | 末页仍请求 80 条（超出 `count`） | 每页按剩余条数裁剪，精确返回 `count` 行 | 参考实现两处行为本身不一致（板块成员是循环内裁剪），本项目取“精确”的一版 |
 | 重连失败时的错误 | 只报最后一个错误 | 同时报出首个原因与最后一次失败 | 首个错误才是真实原因，否则“读超时”会被重连的“连接超时”盖掉 |
 | ex 字段选择字符串 | 不支持（字符串会被按字符逐个迭代） | 支持预设名（`"COMMON"` / `"DEBUG"`）与单字段名（`"OPEN"`） | 与 mac 层的字段解析规则统一；`"DEBUG"` 会请求全部字段（位图 20 字节 0xFF） |
-| 异步客户端的实现方式 | 真异步（asyncio 流） | 真异步（tokio 传输层 + PyO3 `experimental-async`） | 接口与语义与参考实现一致；底层是 Rust 的 tokio 非阻塞 IO，不占用线程 |
+| 异步客户端的实现方式 | 真异步（asyncio 流，单事件循环线程） | 真异步（tokio 传输层 + PyO3 `experimental-async`，扩展模块自带 worker 线程） | 核心调用语义一致；`await` 不阻塞调用方线程，数据请求不需要线程池 |
+| 异步客户端的心跳报文 | 发业务命令（`get_security_count` 等），失败即触发重连 | 发 setup 保活包（与本项目同步内核一致），失败只标记连接损坏 | 与本项目同步内核保持一致；心跳不占用业务响应解析路径 |
+| 异步 ex / mac-ex 客户端的心跳 | 有（`heartbeat_interval`，默认 60 秒） | 无（与本项目同步 ex 客户端一致） | 长时间空闲后连接可能被服务端断开；`auto_reconnect` 会在下一条命令时自动重连 |
+| 异步客户端的 `ensure_connected` / `disconnect` / `is_connected` | 仅 `AsyncMacClient` 有 `ensure_connected` / `disconnect`；全库无 `is_connected` | 四个异步客户端统一由 `AsyncClientBase` 提供（都是协程） | 统一生命周期接口 |
+| 异步 `from_best_host` 的参数 | 支持 `port` / `timeout` / `ping_timeout` / `auto_reconnect` / `heartbeat_interval` | 与本项目同步版一致（仅 `hosts`） | 同步与异步接口保持一致；节点测速失败时抛 `TdxConnectionError` |
 
 ### Python usage
 

@@ -216,11 +216,11 @@ pub async fn ping_ex_host(host: &str, port: u16, timeout: f64) -> Option<f64> {
         };
     if header.zipsize > 0 {
         let mut body = vec![0u8; header.zipsize as usize];
-        if tokio::time::timeout(timeout_duration, stream.read_exact(&mut body))
-            .await
-            .is_err()
-        {
-            return None;
+        // 注意：这里必须匹配 `Ok(Ok(_))`：`.is_err()` 只判断外层 Result，
+        // 「读失败（例如对端中途断开）」会被误当成成功，把坏节点评成可用。
+        match tokio::time::timeout(timeout_duration, stream.read_exact(&mut body)).await {
+            Ok(Ok(_)) => {}
+            _ => return None,
         }
     }
     Some(started.elapsed().as_secs_f64())
@@ -257,11 +257,8 @@ mod tests {
     use crate::commands::base::Command;
     use std::io::{Read, Write};
     use std::net::TcpListener;
-    use std::sync::Mutex as StdMutex;
+    use std::sync::mpsc;
     use std::thread;
-
-    /// mock 服务器记录的请求：外层按连接分组，内层是该连接收到的字节块。
-    type RecordedRequests = Vec<Vec<u8>>;
 
     /// 最小可用的命令（用于测试连接层）。
     struct DummyCmd;
@@ -280,11 +277,14 @@ mod tests {
     }
 
     /// 记录每个连接收到的全部请求字节，并对每次请求回一个空帧。
-    fn spawn_recording_server(conns: usize) -> (String, u16, Arc<StdMutex<Vec<RecordedRequests>>>) {
+    ///
+    /// 用 channel 而不是共享 Vec：连接处理完就立刻通知，测试不必猜测服务端
+    /// 线程什么时候把记录写进去（那个时间点与客户端 `close()` 之间的竞态会让
+    /// 测试偶发失败）。
+    fn spawn_recording_server(conns: usize) -> (String, u16, mpsc::Receiver<Vec<u8>>) {
         let listener = TcpListener::bind("127.0.0.1:0").unwrap();
         let port = listener.local_addr().unwrap().port();
-        let log: Arc<StdMutex<Vec<RecordedRequests>>> = Arc::new(StdMutex::new(Vec::new()));
-        let log_clone = Arc::clone(&log);
+        let (tx, rx) = mpsc::channel();
         thread::spawn(move || {
             for _ in 0..conns {
                 let Ok((mut stream, _)) = listener.accept() else {
@@ -292,12 +292,12 @@ mod tests {
                 };
                 let _ = stream.set_read_timeout(Some(Duration::from_millis(500)));
                 let mut buf = [0u8; 64];
-                let mut chunks: Vec<Vec<u8>> = Vec::new();
+                let mut bytes: Vec<u8> = Vec::new();
                 loop {
                     match stream.read(&mut buf) {
                         Ok(0) => break,
                         Ok(n) => {
-                            chunks.push(buf[..n].to_vec());
+                            bytes.extend_from_slice(&buf[..n]);
                             let frame = empty_frame();
                             if stream.write_all(&frame).is_err() {
                                 break;
@@ -306,10 +306,10 @@ mod tests {
                         Err(_) => break,
                     }
                 }
-                log_clone.lock().unwrap().push(chunks);
+                let _ = tx.send(bytes);
             }
         });
-        ("127.0.0.1".to_string(), port, log)
+        ("127.0.0.1".to_string(), port, rx)
     }
 
     /// 空响应帧（16 字节帧头，帧体为空）。
@@ -333,7 +333,7 @@ mod tests {
     /// 异步 EX 连接发出的字节必须与同步连接**完全一致**（EX 不做 setup 握手）。
     #[tokio::test]
     async fn async_ex_connection_sends_same_bytes_as_sync() {
-        let (host, port, log) = spawn_recording_server(2);
+        let (host, port, rx) = spawn_recording_server(2);
 
         {
             let conn = crate::transport::ex::ExConnection::connect(&host, port, 2.0).unwrap();
@@ -345,28 +345,32 @@ mod tests {
             conn.close().await;
         }
 
-        let recorded = log.lock().unwrap().clone();
-        assert_eq!(recorded.len(), 2, "两次连接都应被记录: {recorded:?}");
-        assert_eq!(
-            recorded[0], recorded[1],
-            "异步 EX 连接发出的字节与同步连接不一致"
-        );
+        let first = rx
+            .recv_timeout(Duration::from_secs(5))
+            .expect("第一次连接应被记录");
+        let second = rx
+            .recv_timeout(Duration::from_secs(5))
+            .expect("第二次连接应被记录");
+        assert_eq!(first, second, "异步 EX 连接发出的字节与同步连接不一致");
         // EX 协议没有 setup 握手：只有一条业务命令。
-        assert_eq!(recorded[0].len(), 1, "请求条数不对: {recorded:?}");
+        assert_eq!(first, vec![NORMAL_HEAD_FLAG; 16], "请求字节不对");
     }
 
     /// MAC EX 模式：请求首字节由 0x1C 改写为 0x01（与同步实现一致）。
     #[tokio::test]
     async fn mac_ex_mode_rewrites_first_byte() {
-        let (host, port, log) = spawn_recording_server(1);
+        let (host, port, rx) = spawn_recording_server(1);
         let mut conn = AsyncExConnection::connect_mac(&host, port, 2.0)
             .await
             .unwrap();
         conn.execute(&DummyCmd).await.unwrap();
         conn.close().await;
 
-        let recorded = log.lock().unwrap().clone();
-        assert_eq!(recorded.len(), 1);
-        assert_eq!(recorded[0][0][0], MAC_EX_HEAD_FLAG);
+        let recorded = rx
+            .recv_timeout(Duration::from_secs(5))
+            .expect("连接应被记录");
+        let mut expected = vec![NORMAL_HEAD_FLAG; 16];
+        expected[0] = MAC_EX_HEAD_FLAG;
+        assert_eq!(recorded, expected, "MAC EX 首字节改写不对");
     }
 }

@@ -13,6 +13,7 @@ A 股方法代理到 :class:`~easy_tdx.mac.client.MacClient`，扩展市场方�
 
 from __future__ import annotations
 
+import asyncio
 import inspect
 from types import TracebackType
 from typing import Any
@@ -37,6 +38,9 @@ _MAC_METHODS = (
     "get_board_list",
     "get_board_members",
     "get_belong_board",
+    "get_board_summary",
+    "get_board_ranking",
+    "get_board_change_ranking",
     "get_capital_flow",
     "get_auction",
     "get_unusual",
@@ -57,6 +61,7 @@ _MAC_EX_METHODS = (
     "goods_tick_chart",
     "goods_chart_sampling",
     "goods_transaction",
+    "goods_transaction_all",
 )
 
 
@@ -224,7 +229,10 @@ class AsyncUnifiedTdxClient:
     # ------------------------------------------------------------------ #
     async def _ensure_mac(self) -> AsyncMacClient:
         if self._mac is None:
-            self._mac = AsyncMacClient.from_best_host(
+            # 节点测速是阻塞调用（参考实现也是如此），放进线程池，
+            # 避免卡住事件循环上的其它协程。
+            self._mac = await asyncio.to_thread(
+                AsyncMacClient.from_best_host,
                 heartbeat_interval=self._heartbeat_interval,
                 timeout=self._timeout,
             )
@@ -233,7 +241,10 @@ class AsyncUnifiedTdxClient:
 
     async def _ensure_mac_ex(self) -> AsyncMacExClient:
         if self._mac_ex is None:
-            self._mac_ex = AsyncMacExClient.from_best_host(timeout=self._timeout)
+            self._mac_ex = await asyncio.to_thread(
+                AsyncMacExClient.from_best_host,
+                timeout=self._timeout,
+            )
             await self._mac_ex.connect()
         return self._mac_ex
 

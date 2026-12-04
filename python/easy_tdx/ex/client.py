@@ -781,7 +781,7 @@ class AsyncExTdxClient(AsyncClientBase):
     串行执行；断线时 Rust 后端会按退避序列自动重连。
 
     底层是 Rust 扩展模块里的 **tokio 真异步**客户端：``await`` 期间 socket IO
-    由 tokio 的反应器驱动，不占用线程。
+    由扩展模块自带的 tokio 多线程运行时完成，不阻塞调用方线程。
     """
 
     def __init__(
@@ -1002,7 +1002,7 @@ class AsyncMacExClient(AsyncClientBase):
     串行执行；断线时 Rust 后端会按退避序列自动重连。
 
     底层是 Rust 扩展模块里的 **tokio 真异步**客户端：``await`` 期间 socket IO
-    由 tokio 的反应器驱动，不占用线程。
+    由扩展模块自带的 tokio 多线程运行时完成，不阻塞调用方线程。
     """
 
     def __init__(

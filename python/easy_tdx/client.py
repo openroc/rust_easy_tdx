@@ -816,7 +816,7 @@ class AsyncTdxClient(AsyncClientBase):
     串行执行；断线时 Rust 后端会按退避序列自动重连。
 
     底层是 Rust 扩展模块里的 **tokio 真异步**客户端：``await`` 期间 socket IO
-    由 tokio 的反应器驱动，不占用线程。
+    由扩展模块自带的 tokio 多线程运行时完成，不阻塞调用方线程。
     """
 
     def __init__(
@@ -835,7 +835,8 @@ class AsyncTdxClient(AsyncClientBase):
             port: 端口，默认 7709。
             timeout: 超时秒数，默认 15。
             auto_reconnect: 断线是否自动重连。
-            heartbeat_interval: 心跳间隔秒数，0 表示关闭（默认 15，与参考实现一致）。
+            heartbeat_interval: 心跳间隔秒数，0 表示关闭（默认 15；同步版与参考
+                实现一致，参考实现的异步版默认 60）。
             strict_host: 只使用指定主机，不做故障转移（计算节点用）。
         """
         self._inner = _core.PyAsyncTdxClient(

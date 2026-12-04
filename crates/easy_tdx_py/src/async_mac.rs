@@ -41,8 +41,8 @@ const MAC_PORT: u16 = 7709;
 #[pyclass]
 pub struct PyAsyncMacClient {
     inner: Arc<tokio::sync::Mutex<AsyncTdxClient>>,
-    /// 构造时的主机（连接建立后可能因故障转移而变化，这里作为兜底）。
-    host: String,
+    /// 连接状态镜像（`host` / `is_connected` 是同步 getter，不能等锁）。
+    state: Arc<crate::async_common::ConnState>,
     /// 构造时使用的端口（兜底）。
     port: u16,
     /// 构造时使用的超时秒数（兜底）。
@@ -57,9 +57,12 @@ impl PyAsyncMacClient {
         C::Response: Send + 'static,
     {
         let inner = self.inner.clone();
+        let state = Arc::clone(&self.state);
         exec_async(cmd, move |cmd| async move {
             let mut guard = inner.lock().await;
-            guard.execute(&cmd).await
+            let result = guard.execute(&cmd).await;
+            state.refresh(guard.host(), guard.is_connected());
+            result
         })
         .await
     }
@@ -92,7 +95,7 @@ impl PyAsyncMacClient {
         );
         Ok(Self {
             inner: Arc::new(tokio::sync::Mutex::new(inner)),
-            host,
+            state: Arc::new(crate::async_common::ConnState::new(&host)),
             port,
             timeout,
         })
@@ -103,7 +106,8 @@ impl PyAsyncMacClient {
     fn host(&self) -> String {
         match self.inner.try_lock() {
             Ok(guard) => guard.host().to_string(),
-            Err(_) => self.host.clone(),
+            // 锁被占用（有命令在执行）：用镜像里的真实主机。
+            Err(_) => self.state.host(),
         }
     }
 
@@ -129,8 +133,9 @@ impl PyAsyncMacClient {
     fn is_connected(&self) -> bool {
         match self.inner.try_lock() {
             Ok(guard) => guard.is_connected(),
-            // 锁被占用说明有命令正在执行，连接必然是活的。
-            Err(_) => true,
+            // 锁被占用说明有命令正在执行：用镜像里的真实状态，
+            // 不能假设「有命令在跑 = 连接一定活着」。
+            Err(_) => self.state.is_connected(),
         }
     }
 
@@ -147,9 +152,11 @@ impl PyAsyncMacClient {
     /// 关闭连接。
     async fn close(&self) -> PyResult<()> {
         let inner = self.inner.clone();
+        let state = Arc::clone(&self.state);
         spawn_task(move || async move {
             let mut guard = inner.lock().await;
             guard.close().await;
+            state.refresh(guard.host(), guard.is_connected());
         })
         .await
     }
@@ -157,9 +164,12 @@ impl PyAsyncMacClient {
     /// 确保连接可用（断开时重建）。
     async fn ensure_connected(&self) -> PyResult<()> {
         let inner = self.inner.clone();
+        let state = Arc::clone(&self.state);
         spawn_result_task(move || async move {
             let mut guard = inner.lock().await;
-            guard.ensure_connected().await
+            let result = guard.ensure_connected().await;
+            state.refresh(guard.host(), guard.is_connected());
+            result
         })
         .await
     }

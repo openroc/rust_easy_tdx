@@ -2,8 +2,8 @@
 
 Rust 扩展模块提供基于 tokio 的**真异步**客户端（``_core.PyAsyncTdxClient``、
 ``_core.PyAsyncExTdxClient``、``_core.PyAsyncMacClient``）：它们的数据方法
-都是 Python 协程，``await`` 期间 socket IO 由 tokio 的反应器驱动，既不占用
-线程，也不需要线程池。
+都是 Python 协程，``await`` 期间不阻塞调用方线程（也不占 GIL）：socket IO 由
+扩展模块自带的 tokio 多线程运行时完成，数据请求不会为每次调用分配线程。
 
 本模块只放生命周期管理（连接 / 关闭 / 上下文管理器）；各客户端的数据方法在
 各自模块里显式实现，与同步版一一对应（方法名、参数、返回值完全一致）。

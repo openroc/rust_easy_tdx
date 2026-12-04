@@ -43,6 +43,11 @@ pub struct AsyncTdxClient {
     failover: bool,
     /// MAC 模式：候选节点取 MAC 节点列表。
     mac_mode: bool,
+    /// 是否已经成功连接过一次。
+    ///
+    /// 故障转移只发生在**首次**连接（对应同步客户端构造期的故障转移）；
+    /// 之后断开重连只连当前主机，避免用户不知情地被换到别的行情节点。
+    connected_once: bool,
     /// 上次探测到的候选节点排名（按延迟升序）；断线重连时优先复用，
     /// 避免每轮重试都对全部节点重新做一遍完整握手（探测风暴）。
     candidate_cache: Vec<String>,
@@ -51,17 +56,25 @@ pub struct AsyncTdxClient {
 impl AsyncTdxClient {
     /// 连接指定服务器（立即建立连接），主节点不可达时自动回退到候选节点。
     pub async fn new(host: &str, port: u16, timeout: f64) -> Result<Self> {
-        Self::build(host, port, timeout, true, false).await
+        Self::build(host, port, timeout, true, false, DEFAULT_HEARTBEAT_INTERVAL).await
     }
 
     /// 连接指定 MAC 服务器（立即建立连接）。
     pub async fn new_mac(host: &str, port: u16, timeout: f64) -> Result<Self> {
-        Self::build(host, port, timeout, true, true).await
+        Self::build(host, port, timeout, true, true, DEFAULT_HEARTBEAT_INTERVAL).await
     }
 
     /// 连接指定服务器，且**不做**主机故障转移（计算节点用）。
     pub async fn strict(host: &str, port: u16, timeout: f64) -> Result<Self> {
-        Self::build(host, port, timeout, false, false).await
+        Self::build(
+            host,
+            port,
+            timeout,
+            false,
+            false,
+            DEFAULT_HEARTBEAT_INTERVAL,
+        )
+        .await
     }
 
     /// 创建一个**尚未连接**的客户端（首次执行命令时才真正连网）。
@@ -84,9 +97,14 @@ impl AsyncTdxClient {
             conn: None,
             auto_reconnect,
             heartbeat_interval,
-            known_hosts: candidate_hosts(mac_mode),
+            known_hosts: if failover {
+                candidate_hosts(mac_mode)
+            } else {
+                Vec::new()
+            },
             failover,
             mac_mode,
+            connected_once: false,
             candidate_cache: Vec::new(),
         }
     }
@@ -100,10 +118,9 @@ impl AsyncTdxClient {
         heartbeat_interval: f64,
         failover: bool,
     ) -> Result<Self> {
-        let mut client = Self::build(host, port, timeout, failover, false).await?;
+        let mut client =
+            Self::build(host, port, timeout, failover, false, heartbeat_interval).await?;
         client.auto_reconnect = auto_reconnect;
-        client.heartbeat_interval = heartbeat_interval;
-        client.start_heartbeat();
         Ok(client)
     }
 
@@ -116,10 +133,9 @@ impl AsyncTdxClient {
         heartbeat_interval: f64,
         failover: bool,
     ) -> Result<Self> {
-        let mut client = Self::build(host, port, timeout, failover, true).await?;
+        let mut client =
+            Self::build(host, port, timeout, failover, true, heartbeat_interval).await?;
         client.auto_reconnect = auto_reconnect;
-        client.heartbeat_interval = heartbeat_interval;
-        client.start_heartbeat();
         Ok(client)
     }
 
@@ -129,6 +145,7 @@ impl AsyncTdxClient {
         timeout: f64,
         failover: bool,
         mac_mode: bool,
+        heartbeat_interval: f64,
     ) -> Result<Self> {
         let known_hosts = if failover {
             candidate_hosts(mac_mode)
@@ -141,10 +158,11 @@ impl AsyncTdxClient {
             timeout,
             conn: None,
             auto_reconnect: true,
-            heartbeat_interval: DEFAULT_HEARTBEAT_INTERVAL,
+            heartbeat_interval,
             known_hosts: known_hosts.clone(),
             failover,
             mac_mode,
+            connected_once: false,
             candidate_cache: Vec::new(),
         };
         if let Err(err) = client.connect().await {
@@ -156,17 +174,13 @@ impl AsyncTdxClient {
             for (candidate, _) in rank_candidates(&known_hosts, port, timeout, host).await {
                 client.host = candidate;
                 match client.connect().await {
-                    Ok(()) => {
-                        client.start_heartbeat();
-                        return Ok(client);
-                    }
+                    Ok(()) => return Ok(client),
                     Err(e) => last_err = e,
                 }
             }
             client.close().await;
             return Err(last_err);
         }
-        client.start_heartbeat();
         Ok(client)
     }
 
@@ -224,6 +238,7 @@ impl AsyncTdxClient {
         let mut conn = AsyncTdxConnection::connect(&self.host, self.port, self.timeout).await?;
         conn.start_heartbeat(self.heartbeat_interval);
         self.conn = Some(conn);
+        self.connected_once = true;
         Ok(())
     }
 
@@ -248,7 +263,9 @@ impl AsyncTdxClient {
         if self.is_connected() {
             return Ok(());
         }
-        if self.conn.is_none() && self.failover {
+        // 只有**从未成功连接过**时才做故障转移（对应同步客户端构造期的行为）；
+        // 否则断线重连只连当前主机，不会把用户悄悄换到别的行情节点。
+        if self.conn.is_none() && !self.connected_once && self.failover {
             return self.connect_with_failover().await;
         }
         self.connect().await
@@ -411,6 +428,8 @@ pub struct AsyncExClient {
     failover: bool,
     /// MAC EX 模式：请求首字节由 `0x1C` 改写为 `0x01`。
     mac_ex_mode: bool,
+    /// 是否已经成功连接过一次（故障转移只发生在首次连接）。
+    connected_once: bool,
     /// 上次探测到的候选节点排名（按延迟升序）。
     candidate_cache: Vec<String>,
 }
@@ -451,9 +470,14 @@ impl AsyncExClient {
             timeout,
             conn: None,
             auto_reconnect,
-            known_hosts: ex_candidate_hosts(mac_ex_mode),
+            known_hosts: if failover {
+                ex_candidate_hosts(mac_ex_mode)
+            } else {
+                Vec::new()
+            },
             failover,
             mac_ex_mode,
+            connected_once: false,
             candidate_cache: Vec::new(),
         }
     }
@@ -505,6 +529,7 @@ impl AsyncExClient {
             known_hosts: known_hosts.clone(),
             failover,
             mac_ex_mode,
+            connected_once: false,
             candidate_cache: Vec::new(),
         };
         if let Err(err) = client.connect().await {
@@ -512,7 +537,7 @@ impl AsyncExClient {
                 return Err(err);
             }
             let mut last_err = err;
-            for (candidate, _) in rank_candidates(&known_hosts, port, timeout, host).await {
+            for (candidate, _) in rank_ex_candidates(&known_hosts, port, timeout, host).await {
                 client.host = candidate;
                 match client.connect().await {
                     Ok(()) => return Ok(client),
@@ -584,6 +609,7 @@ impl AsyncExClient {
             .await
             .map_err(|err| TdxError::Connection(format!("扩展行情登录失败: {err}")))?;
         self.conn = Some(conn);
+        self.connected_once = true;
         Ok(())
     }
 
@@ -599,7 +625,9 @@ impl AsyncExClient {
         if self.is_connected() {
             return Ok(());
         }
-        if self.conn.is_none() && self.failover {
+        // 只有**从未成功连接过**时才做故障转移（对应同步客户端构造期的行为）；
+        // 否则断线重连只连当前主机，不会把用户悄悄换到别的行情节点。
+        if self.conn.is_none() && !self.connected_once && self.failover {
             return self.connect_with_failover().await;
         }
         self.connect().await
@@ -614,7 +642,7 @@ impl AsyncExClient {
             }
             let mut last_err = err;
             for (candidate, _) in
-                rank_candidates(&self.known_hosts, self.port, self.timeout, &original_host).await
+                rank_ex_candidates(&self.known_hosts, self.port, self.timeout, &original_host).await
             {
                 self.host = candidate;
                 match self.connect().await {
@@ -688,7 +716,7 @@ impl AsyncExClient {
             let mut last_err = err;
             let mut candidates = std::mem::take(&mut self.candidate_cache);
             if candidates.is_empty() {
-                candidates = rank_candidates(
+                candidates = rank_ex_candidates(
                     &self.known_hosts,
                     self.port,
                     probe_timeout(self.timeout),
@@ -710,7 +738,7 @@ impl AsyncExClient {
                 }
             }
             if !candidates.is_empty() {
-                let fresh: Vec<String> = rank_candidates(
+                let fresh: Vec<String> = rank_ex_candidates(
                     &self.known_hosts,
                     self.port,
                     probe_timeout(self.timeout),
@@ -758,6 +786,27 @@ async fn rank_candidates(
         return Vec::new();
     }
     ping_all(&candidates, port, timeout).await
+}
+
+/// EX 协议专用的候选节点探测。
+///
+/// 必须用 EX 查询握手探测：扩展行情服务器不认 A 股的 setup 握手，用错协议
+/// 会把所有候选节点都探测成「不可用」，导致故障转移完全失效。
+async fn rank_ex_candidates(
+    hosts: &[String],
+    port: u16,
+    timeout: f64,
+    exclude: &str,
+) -> Vec<(String, f64)> {
+    let candidates: Vec<String> = hosts
+        .iter()
+        .filter(|h| h.as_str() != exclude)
+        .cloned()
+        .collect();
+    if candidates.is_empty() {
+        return Vec::new();
+    }
+    ping_ex_all(Some(&candidates), port, timeout).await
 }
 
 /// 候选节点列表（按协议模式选择）。
