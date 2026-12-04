@@ -100,7 +100,7 @@ jobs:
         shell: bash
         run: |
           python -m pip install "pandas>=2.0,<3" "numpy>=1.23"
-          python -m pip install --no-index --force-reinstall --find-links=dist easy-tdx-rust
+          python -m pip install --no-index --no-deps --force-reinstall --find-links=dist easy-tdx-rust
           python -c "import easy_tdx; from easy_tdx import TdxClient; print(easy_tdx.__file__)"
 
       - uses: actions/upload-artifact@v4
@@ -134,7 +134,7 @@ jobs:
         shell: bash
         run: |
           python -m pip install "pandas>=2.0,<3" "numpy>=1.23"
-          python -m pip install --no-index --force-reinstall --find-links=dist easy-tdx-rust
+          python -m pip install --no-index --no-deps --force-reinstall --find-links=dist easy-tdx-rust
           python -c "import easy_tdx; from easy_tdx import TdxClient; print(easy_tdx.__file__)"
 
       - uses: actions/upload-artifact@v4
@@ -160,7 +160,7 @@ jobs:
           pip install maturin
           maturin build --release --out dist
           python -m pip install "pandas>=2.0,<3" "numpy>=1.23"
-          python -m pip install --no-index --force-reinstall --find-links=dist easy-tdx-rust
+          python -m pip install --no-index --no-deps --force-reinstall --find-links=dist easy-tdx-rust
           python -c "import easy_tdx; from easy_tdx import TdxClient; print(easy_tdx.__file__)"
 
       - uses: actions/setup-python@v5
@@ -171,7 +171,7 @@ jobs:
           pip install maturin
           maturin build --release --out dist
           python -m pip install "pandas>=2.0,<3" "numpy>=1.23"
-          python -m pip install --no-index --force-reinstall --find-links=dist easy-tdx-rust
+          python -m pip install --no-index --no-deps --force-reinstall --find-links=dist easy-tdx-rust
           python -c "import easy_tdx; from easy_tdx import TdxClient; print(easy_tdx.__file__)"
 
       - uses: actions/setup-python@v5
@@ -182,7 +182,7 @@ jobs:
           pip install maturin
           maturin build --release --out dist
           python -m pip install "pandas>=2.0,<3" "numpy>=1.23"
-          python -m pip install --no-index --force-reinstall --find-links=dist easy-tdx-rust
+          python -m pip install --no-index --no-deps --force-reinstall --find-links=dist easy-tdx-rust
           python -c "import easy_tdx; from easy_tdx import TdxClient; print(easy_tdx.__file__)"
 
       - uses: actions/setup-python@v5
@@ -193,7 +193,7 @@ jobs:
           pip install maturin
           maturin build --release --out dist
           python -m pip install "pandas>=2.0,<3" "numpy>=1.23"
-          python -m pip install --no-index --force-reinstall --find-links=dist easy-tdx-rust
+          python -m pip install --no-index --no-deps --force-reinstall --find-links=dist easy-tdx-rust
           python -c "import easy_tdx; from easy_tdx import TdxClient; print(easy_tdx.__file__)"
 
       - uses: actions/upload-artifact@v4
