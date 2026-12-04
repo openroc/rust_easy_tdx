@@ -28,6 +28,10 @@ on:
         description: '要发布的 tag（如 v0.1.0）'
         required: true
         default: 'v0.1.0'
+      publish_pypi:
+        description: '是否同时发布到 PyPI（需先在 PyPI 登记 pending publisher）'
+        required: false
+        default: 'false'
 
 env:
   CARGO_TERM_COLOR: always
@@ -293,16 +297,38 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
           TAG: ${{ github.event.inputs.tag || github.ref_name }}
+          REPO: ${{ github.repository }}
         run: |
+          set -uo pipefail
           ls -l dist
-          if gh release view "$TAG" >/dev/null 2>&1; then
-            gh release upload "$TAG" dist/* --clobber
-          else
-            gh release create "$TAG" dist/* --title "$TAG" --notes-file RELEASE_NOTES.md
+          gh --version 2>&1 | head -2
+          git config --global --add safe.directory "$GITHUB_WORKSPACE" || true
+          shopt -s nullglob
+          files=(dist/*)
+          echo "assets: ${files[*]}"
+          if [ "${#files[@]}" -eq 0 ]; then
+            echo "::error::dist/ 里没有可上传的产物"
+            exit 1
           fi
+          if gh release view "$TAG" --repo "$REPO" >/dev/null 2>&1; then
+            echo "release $TAG 已存在，覆盖同名资产"
+            gh release upload "$TAG" "${files[@]}" --repo "$REPO" --clobber > release.log 2>&1
+          else
+            gh release create "$TAG" "${files[@]}" --repo "$REPO" \
+              --title "$TAG" --notes-file RELEASE_NOTES.md > release.log 2>&1
+          fi
+          status=$?
+          if [ "$status" -ne 0 ]; then
+            echo "::error::gh release 失败：$(tail -c 3000 release.log | tr '\n' ' ')"
+            exit "$status"
+          fi
+          gh release view "$TAG" --repo "$REPO" | head -30 || true
 
   pypi:
     name: Publish to PyPI
+    # 默认不发 PyPI：需要先在 PyPI 侧登记 pending publisher，
+    # 登记好之后用 workflow_dispatch 触发并把 publish_pypi 设为 true。
+    if: github.event_name == 'workflow_dispatch' && inputs.publish_pypi == 'true'
     needs: [github-release]
     runs-on: ubuntu-latest
     environment:
