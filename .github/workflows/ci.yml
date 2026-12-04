@@ -6,6 +6,11 @@ on:
   pull_request:
   workflow_dispatch:
 
+# 和发布流程共用一个并发组：macOS runner 容量紧张，两个流程不要同时跑。
+concurrency:
+  group: repo-build
+  cancel-in-progress: false
+
 env:
   CARGO_TERM_COLOR: always
   RUST_BACKTRACE: 1

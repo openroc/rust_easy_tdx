@@ -33,6 +33,11 @@ on:
         required: false
         default: 'false'
 
+# 和 CI 共用一个并发组：macOS runner 容量紧张，CI 与发布流程不要同时跑。
+concurrency:
+  group: repo-build
+  cancel-in-progress: false
+
 env:
   CARGO_TERM_COLOR: always
   PYTHONUTF8: '1'
@@ -224,7 +229,9 @@ jobs:
   wheel-macos-x86_64:
     # Intel Mac 的 wheel：macos-13 退役后没有 x86_64 的 runner 了，
     # 改成在 macos-latest(arm64) 上用 --target x86_64-apple-darwin 交叉编译。
+    # 依赖 wheel-macos 先跑完：macOS runner 容量很紧张，同时只占一个。
     name: wheel (macos, x86_64)
+    needs: [wheel-macos]
     runs-on: macos-latest
     steps:
       - uses: actions/checkout@v4
