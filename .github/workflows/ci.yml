@@ -56,22 +56,21 @@ jobs:
       - name: cargo test
         run: cargo test --workspace
 
-  wheel:
-    name: wheel (${{ matrix.os }}, py${{ matrix.python-version }})
-    runs-on: ${{ matrix.os }}
+  wheel-linux:
+    name: wheel (linux, py${{ matrix.python-version }})
+    runs-on: ubuntu-latest
     strategy:
       fail-fast: false
       matrix:
-        os: [ubuntu-latest, windows-latest, macos-latest]
         python-version: ['3.10', '3.11', '3.12', '3.13']
     steps:
       - uses: actions/checkout@v4
 
-      - uses: dtolnay/rust-toolchain@stable
-
       - uses: actions/setup-python@v5
         with:
           python-version: ${{ matrix.python-version }}
+
+      - uses: dtolnay/rust-toolchain@stable
 
       - name: Cache cargo registry
         uses: actions/cache@v4
@@ -101,6 +100,119 @@ jobs:
 
       - name: Python tests
         run: python -m unittest discover -s python/tests -v
+
+  wheel-windows:
+    name: wheel (windows, py${{ matrix.python-version }})
+    runs-on: windows-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        python-version: ['3.10', '3.11', '3.12', '3.13']
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: ${{ matrix.python-version }}
+
+      - uses: dtolnay/rust-toolchain@stable
+
+      - name: Cache cargo registry
+        uses: actions/cache@v4
+        with:
+          path: |
+            ~/.cargo/registry
+            ~/.cargo/git
+            target
+          key: ${{ runner.os }}-cargo-${{ hashFiles('**/Cargo.lock') }}
+          restore-keys: ${{ runner.os }}-cargo-
+
+      - name: Build wheel
+        run: |
+          pip install maturin
+          maturin build --release --out dist
+
+      - name: Install wheel
+        run: |
+          python -m pip install --upgrade pip
+          python -m pip install --find-links=dist easy-tdx-rust
+
+      - name: Import smoke test
+        run: |
+          python -c "import easy_tdx; from easy_tdx import TdxClient; print(easy_tdx.__file__)"
+          python -c "import easy_tdx, pathlib; p = pathlib.Path(easy_tdx.__file__).parent; assert (p / 'py.typed').exists(); assert not list(p.glob('_core.pyd')); print('wheel contents ok')"
+
+      - name: Python tests
+        run: python -m unittest discover -s python/tests -v
+
+  wheel-macos:
+    # macOS runner 的并发额度很紧张（同一仓库同时跑多个 workflow 会互相抢，
+    # 排不到 runner 的作业会被取消）。这里 4 个 Python 版本在同一个 runner
+    # 上串行构建，只占 1 个 macOS runner。
+    name: wheel (macos)
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: dtolnay/rust-toolchain@stable
+
+      - name: Cache cargo registry
+        uses: actions/cache@v4
+        with:
+          path: |
+            ~/.cargo/registry
+            ~/.cargo/git
+            target
+          key: ${{ runner.os }}-cargo-${{ hashFiles('**/Cargo.lock') }}
+          restore-keys: ${{ runner.os }}-cargo-
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.10'
+      - name: Build and test wheel (py3.10)
+        run: |
+          pip install maturin
+          maturin build --release --out dist
+          python -m pip install --upgrade pip
+          python -m pip install --find-links=dist easy-tdx-rust
+          python -c "import easy_tdx; from easy_tdx import TdxClient; print(easy_tdx.__file__)"
+          python -m unittest discover -s python/tests -v
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - name: Build and test wheel (py3.11)
+        run: |
+          pip install maturin
+          maturin build --release --out dist
+          python -m pip install --upgrade pip
+          python -m pip install --find-links=dist easy-tdx-rust
+          python -c "import easy_tdx; from easy_tdx import TdxClient; print(easy_tdx.__file__)"
+          python -m unittest discover -s python/tests -v
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Build and test wheel (py3.12)
+        run: |
+          pip install maturin
+          maturin build --release --out dist
+          python -m pip install --upgrade pip
+          python -m pip install --find-links=dist easy-tdx-rust
+          python -c "import easy_tdx; from easy_tdx import TdxClient; print(easy_tdx.__file__)"
+          python -m unittest discover -s python/tests -v
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.13'
+      - name: Build and test wheel (py3.13)
+        run: |
+          pip install maturin
+          maturin build --release --out dist
+          python -m pip install --upgrade pip
+          python -m pip install --find-links=dist easy-tdx-rust
+          python -c "import easy_tdx; from easy_tdx import TdxClient; print(easy_tdx.__file__)"
+          python -m unittest discover -s python/tests -v
 
   bench:
     name: bench

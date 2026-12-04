@@ -8,6 +8,16 @@ name: Release
 # 需要先在 PyPI 上给本仓库登记 pending publisher：
 #   项目名 easy-tdx-rust，Owner openroc，仓库 rust_easy_tdx，
 #   Workflow 名字 release.yml，Environment 名字 pypi。
+#
+# 产物：
+#   - Linux：manylinux_2_28（PyPI 不收 native 的 linux_x86_64 标签）
+#   - Windows：win_amd64
+#   - macOS：arm64（原生）+ x86_64（从 arm64 runner 交叉编译）
+#   - sdist：源码包（Linux 用户没命中 wheel 时从这里编译）
+#
+# runner 用量说明：macOS runner 的并发额度很紧（同一仓库多个 workflow
+# 同时跑会互相抢，排不到 runner 的作业会被 GitHub 取消），
+# 因此 macOS 的 4 个 Python 版本在同一个 runner 上串行构建。
 
 on:
   push:
@@ -27,76 +37,201 @@ permissions:
   contents: read
 
 jobs:
-  wheels:
-    name: wheel (${{ matrix.os }}, py${{ matrix.python-version }})
-    runs-on: ${{ matrix.os }}
+  wheel-linux:
+    # PyPI 拒收 native 的 linux_x86_64 标签，必须是 manylinux。
+    # 在 manylinux_2_28 容器里编译：容器自带 /opt/python/cp3XX-cp3XX
+    # 各版本解释器，既能拿到正确 ABI 版本，也不会把宿主机的 glibc
+    # 要求带进 wheel（宿主 ubuntu 的 glibc 太新，PyPI 用户装不上）。
+    name: wheel (linux, manylinux)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Build manylinux wheels
+        run: |
+          set -uo pipefail
+          IMAGE=quay.io/pypa/manylinux_2_28_x86_64
+          docker pull "$IMAGE" || {
+            echo "::error::docker pull $IMAGE 失败"
+            exit 1
+          }
+          set -o pipefail
+          docker run --rm -v "$GITHUB_WORKSPACE":/io -w /io \
+            -e CARGO_TARGET_DIR=/io/target-linux \
+            "$IMAGE" \
+            bash -c '
+              set -euo pipefail
+              # 容器里没有 Rust
+              curl --proto "=https" --tlsv1.2 -sSf https://sh.rustup.rs \
+                | sh -s -- -y --profile minimal
+              . "$HOME/.cargo/env"
+              # maturin：PyPI 上有 manylinux 静态 wheel，容器里直接 pip 装
+              /opt/python/cp310-cp310/bin/python3.10 -m pip install --no-cache-dir "maturin>=1.7,<2"
+              export PATH="/opt/python/cp310-cp310/bin:$PATH"
+              for v in 3.10 3.11 3.12 3.13; do
+                tag=$(echo "$v" | tr -d .)
+                py="/opt/python/cp${tag}-cp${tag}/bin/python$v"
+                if [ ! -x "$py" ]; then
+                  echo "::error::容器里没有 Python $v（$py 不存在）"
+                  ls /opt/python
+                  exit 1
+                fi
+                echo "::group::build cp$v"
+                maturin build --release --out dist -i "$py"
+                echo "::endgroup::"
+              done
+            ' 2>&1 | tee build-linux.log
+          status=${PIPESTATUS[0]}
+          if [ "$status" -ne 0 ]; then
+            echo "::error::容器内构建失败，日志末尾：$(tail -c 3000 build-linux.log | tr '\n' ' ')"
+            exit "$status"
+          fi
+          ls -l dist
+          for v in 3.10 3.11 3.12 3.13; do
+            tag=$(echo "$v" | tr -d .)
+            # 必须是 manylinux 标签，否则 PyPI 会拒收
+            ls dist | grep -q "cp${tag}-cp${tag}.*manylinux" || {
+              echo "::error::期望 cp${tag} 的 manylinux wheel，实际：$(ls dist | tr '\n' ' ')"
+              exit 1
+            }
+          done
+
+      - name: Smoke test
+        shell: bash
+        run: |
+          python -m pip install "pandas>=2.0,<3" "numpy>=1.23"
+          python -m pip install --no-index --force-reinstall --find-links=dist easy-tdx-rust
+          python -c "import easy_tdx; from easy_tdx import TdxClient; print(easy_tdx.__file__)"
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: wheel-linux
+          path: dist/*.whl
+          if-no-files-found: error
+
+  wheel-windows:
+    name: wheel (windows, py${{ matrix.python-version }})
+    runs-on: windows-latest
     strategy:
       fail-fast: false
       matrix:
-        os: [ubuntu-latest, windows-latest, macos-latest]
         python-version: ['3.10', '3.11', '3.12', '3.13']
     steps:
       - uses: actions/checkout@v4
+
+      - uses: dtolnay/rust-toolchain@stable
 
       - uses: actions/setup-python@v5
         with:
           python-version: ${{ matrix.python-version }}
 
-      # Linux 上 `manylinux: auto` 会在 manylinux 容器里构建：PyPI 会拒收
-      # native 的 linux_x86_64 wheel，必须是 manylinux 标签。
-      - uses: PyO3/maturin-action@v1
-        with:
-          command: build
-          args: --release --out dist
-          manylinux: auto
-          sccache: 'true'
-          rust-toolchain: stable
-
-      - name: Check wheel tag
-        shell: bash
+      - name: Build wheel
         run: |
-          ls -l dist
-          if [ "${{ matrix.os }}" = "ubuntu-latest" ]; then
-            ls dist | grep -q manylinux || { echo "::error::expected a manylinux wheel"; exit 1; }
-          fi
+          pip install maturin
+          maturin build --release --out dist
 
       - name: Smoke test
         shell: bash
         run: |
-          python -m pip install --force-reinstall --no-deps dist/*.whl
+          python -m pip install "pandas>=2.0,<3" "numpy>=1.23"
+          python -m pip install --no-index --force-reinstall --find-links=dist easy-tdx-rust
           python -c "import easy_tdx; from easy_tdx import TdxClient; print(easy_tdx.__file__)"
 
       - uses: actions/upload-artifact@v4
         with:
-          name: wheel-${{ matrix.os }}-py${{ matrix.python-version }}
+          name: wheel-windows-py${{ matrix.python-version }}
           path: dist/*.whl
           if-no-files-found: error
 
-  wheels-macos-x86_64:
+  wheel-macos:
+    # macOS arm64：4 个 Python 版本在同一 runner 上串行构建。
+    name: wheel (macos, arm64)
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: dtolnay/rust-toolchain@stable
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.10'
+      - name: Build wheel (py3.10)
+        run: |
+          pip install maturin
+          maturin build --release --out dist
+          python -m pip install "pandas>=2.0,<3" "numpy>=1.23"
+          python -m pip install --no-index --force-reinstall --find-links=dist easy-tdx-rust
+          python -c "import easy_tdx; from easy_tdx import TdxClient; print(easy_tdx.__file__)"
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - name: Build wheel (py3.11)
+        run: |
+          pip install maturin
+          maturin build --release --out dist
+          python -m pip install "pandas>=2.0,<3" "numpy>=1.23"
+          python -m pip install --no-index --force-reinstall --find-links=dist easy-tdx-rust
+          python -c "import easy_tdx; from easy_tdx import TdxClient; print(easy_tdx.__file__)"
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Build wheel (py3.12)
+        run: |
+          pip install maturin
+          maturin build --release --out dist
+          python -m pip install "pandas>=2.0,<3" "numpy>=1.23"
+          python -m pip install --no-index --force-reinstall --find-links=dist easy-tdx-rust
+          python -c "import easy_tdx; from easy_tdx import TdxClient; print(easy_tdx.__file__)"
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.13'
+      - name: Build wheel (py3.13)
+        run: |
+          pip install maturin
+          maturin build --release --out dist
+          python -m pip install "pandas>=2.0,<3" "numpy>=1.23"
+          python -m pip install --no-index --force-reinstall --find-links=dist easy-tdx-rust
+          python -c "import easy_tdx; from easy_tdx import TdxClient; print(easy_tdx.__file__)"
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: wheel-macos-arm64
+          path: dist/*.whl
+          if-no-files-found: error
+
+  wheel-macos-x86_64:
     # Intel Mac 的 wheel：macos-13 退役后没有 x86_64 的 runner 了，
-    # 改成在 macos-latest(arm64) 上交叉编译。
+    # 改成在 macos-latest(arm64) 上用 --target x86_64-apple-darwin 交叉编译。
     name: wheel (macos, x86_64)
     runs-on: macos-latest
     steps:
       - uses: actions/checkout@v4
 
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: x86_64-apple-darwin
+
       - uses: actions/setup-python@v5
         with:
           python-version: '3.13'
 
-      - uses: PyO3/maturin-action@v1
-        with:
-          command: build
-          args: --release --out dist
-          target: x86_64-apple-darwin
-          rust-toolchain: stable
+      - name: Build wheel (cross)
+        run: |
+          pip install maturin
+          maturin build --release --out dist --target x86_64-apple-darwin
 
       - name: Check wheel tag
         shell: bash
         run: |
           ls -l dist
           # 交叉编译静默出 arm64 wheel 的话，这里直接失败。
-          ls dist | grep -q x86_64 || { echo "::error::expected an x86_64 wheel"; exit 1; }
+          ls dist | grep -q x86_64 || {
+            echo "::error::期望 x86_64 wheel，实际：$(ls dist | tr '\n' ' ')"
+            exit 1
+          }
 
       - uses: actions/upload-artifact@v4
         with:
@@ -110,15 +245,16 @@ jobs:
     steps:
       - uses: actions/checkout@v4
 
+      - uses: dtolnay/rust-toolchain@stable
+
       - uses: actions/setup-python@v5
         with:
           python-version: '3.13'
 
-      - uses: PyO3/maturin-action@v1
-        with:
-          command: sdist
-          args: --out dist
-          rust-toolchain: stable
+      - name: Build sdist
+        run: |
+          pip install maturin
+          maturin sdist --out dist
 
       - uses: actions/upload-artifact@v4
         with:
@@ -128,7 +264,7 @@ jobs:
 
   github-release:
     name: GitHub Release
-    needs: [wheels, wheels-macos-x86_64, sdist]
+    needs: [wheel-linux, wheel-windows, wheel-macos, wheel-macos-x86_64, sdist]
     runs-on: ubuntu-latest
     permissions:
       contents: write
@@ -147,7 +283,7 @@ jobs:
           if gh release view "$TAG" >/dev/null 2>&1; then
             gh release upload "$TAG" dist/* --clobber
           else
-            gh release create "$TAG" dist/* --title "$TAG" --generate-notes
+            gh release create "$TAG" dist/* --title "$TAG" --notes-file RELEASE_NOTES.md
           fi
 
   pypi:
