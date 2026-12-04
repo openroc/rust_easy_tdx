@@ -26,7 +26,9 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [ubuntu-latest, windows-latest, macos-latest]
+        # macOS 单独一个作业（见 wheel-macos）：macOS runner 容量紧张，
+        # 同一个 run 里同时排两个 macOS 作业必有一个拿不到 runner 被取消。
+        os: [ubuntu-latest, windows-latest]
     steps:
       - uses: actions/checkout@v4
 
@@ -152,14 +154,20 @@ jobs:
 
   wheel-macos:
     # macOS runner 的并发额度很紧张（同一仓库同时跑多个 workflow 会互相抢，
-    # 排不到 runner 的作业会被取消）。这里 4 个 Python 版本在同一个 runner
-    # 上串行构建，只占 1 个 macOS runner。
-    name: wheel (macos)
+    # 排不到 runner 的作业会被取消）。这里把 macOS 的 rust 检查和 4 个
+    # Python 版本的 wheel 构建放在同一个 runner 上串行做，只占 1 个 macOS runner。
+    name: macos (rust + wheels)
     runs-on: macos-latest
     steps:
       - uses: actions/checkout@v4
 
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.13'
+
       - uses: dtolnay/rust-toolchain@stable
+        with:
+          components: rustfmt, clippy
 
       - name: Cache cargo registry
         uses: actions/cache@v4
@@ -170,6 +178,15 @@ jobs:
             target
           key: ${{ runner.os }}-cargo-${{ hashFiles('**/Cargo.lock') }}
           restore-keys: ${{ runner.os }}-cargo-
+
+      - name: cargo fmt --check
+        run: cargo fmt --all -- --check
+
+      - name: cargo clippy
+        run: cargo clippy --workspace --all-targets -- -D warnings
+
+      - name: cargo test
+        run: cargo test --workspace
 
       - uses: actions/setup-python@v5
         with:
