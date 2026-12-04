@@ -243,6 +243,7 @@ impl PyExTdxClient {
     #[new]
     #[pyo3(signature = (host=None, port=None, timeout=None, auto_reconnect=true, strict_host=false, mac_ex_mode=false))]
     fn new(
+        py: Python<'_>,
         host: Option<String>,
         port: Option<u16>,
         timeout: Option<f64>,
@@ -259,26 +260,30 @@ impl PyExTdxClient {
         });
         let port = port.unwrap_or(DEFAULT_EX_PORT);
         let timeout = timeout.unwrap_or_else(easy_tdx_core::config::get_timeout);
-        let inner = if mac_ex_mode {
-            easy_tdx_core::client::ex::ExTdxClient::with_full_options_mac(
-                &host,
-                port,
-                timeout,
-                auto_reconnect,
-                !strict_host,
-            )
-        } else {
-            easy_tdx_core::client::ex::ExTdxClient::with_full_options(
-                &host,
-                port,
-                timeout,
-                auto_reconnect,
-                !strict_host,
-            )
-        };
-        Ok(Self {
-            inner: inner.map_err(py_err)?,
-        })
+        // 连接是阻塞网络调用：释放 GIL，避免连接期间（最长一个超时）冻住
+        // 解释器里的其它线程。
+        let inner = py
+            .allow_threads(|| {
+                if mac_ex_mode {
+                    easy_tdx_core::client::ex::ExTdxClient::with_full_options_mac(
+                        &host,
+                        port,
+                        timeout,
+                        auto_reconnect,
+                        !strict_host,
+                    )
+                } else {
+                    easy_tdx_core::client::ex::ExTdxClient::with_full_options(
+                        &host,
+                        port,
+                        timeout,
+                        auto_reconnect,
+                        !strict_host,
+                    )
+                }
+            })
+            .map_err(py_err)?;
+        Ok(Self { inner })
     }
 
     /// 当前连接的主机地址。
@@ -310,14 +315,18 @@ impl PyExTdxClient {
     }
 
     /// 确保连接可用（断开时重建）。
-    fn ensure_connected(&mut self) -> PyResult<()> {
-        self.inner.ensure_connected().map_err(py_err)
+    fn ensure_connected(&mut self, py: Python<'_>) -> PyResult<()> {
+        // 重连是阻塞网络调用：释放 GIL。
+        let inner = &mut self.inner;
+        py.allow_threads(|| inner.ensure_connected())
+            .map_err(py_err)
     }
 
     /// 并发测速候选扩展行情节点，按延迟升序返回 `(host, latency)`。
     #[staticmethod]
     #[pyo3(signature = (hosts=None, port=None, timeout=None))]
     fn ping_all(
+        py: Python<'_>,
         hosts: Option<Vec<String>>,
         port: Option<u16>,
         timeout: Option<f64>,
@@ -325,7 +334,8 @@ impl PyExTdxClient {
         let hosts = hosts.unwrap_or_else(easy_tdx_core::config::get_ex_hosts);
         let port = port.unwrap_or(DEFAULT_EX_PORT);
         let timeout = timeout.unwrap_or(5.0);
-        Ok(ping_ex_all(Some(&hosts), port, timeout))
+        // 测速是阻塞网络调用：释放 GIL。
+        Ok(py.allow_threads(|| ping_ex_all(Some(&hosts), port, timeout)))
     }
 
     /// 获取扩展行情支持的市场列表。

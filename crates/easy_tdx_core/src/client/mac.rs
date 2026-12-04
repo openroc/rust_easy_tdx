@@ -10,7 +10,7 @@ use std::thread;
 use std::time::Duration;
 
 use crate::commands::base::Command;
-use crate::config::{get_mac_hosts, get_timeout};
+use crate::config::{get_mac_hosts, get_timeout, save_best_host};
 use crate::error::{Result, TdxError};
 use crate::transport::sync::{ping_all, TdxConnection, DEFAULT_HEARTBEAT_INTERVAL};
 
@@ -131,7 +131,7 @@ impl MacClient {
         Ok(client)
     }
 
-    /// 测速所有候选 MAC 节点，选取延迟最低者连接。
+    /// 测速所有候选 MAC 节点，选取延迟最低者连接，并写入配置文件。
     pub fn from_best_host(hosts: Option<Vec<String>>) -> Result<Self> {
         let hosts = hosts.unwrap_or_else(get_mac_hosts);
         let timeout = get_timeout();
@@ -139,6 +139,8 @@ impl MacClient {
         let Some((host, _)) = results.first() else {
             return Err(TdxError::Connection("没有可用的 MAC 节点".to_string()));
         };
+        // 保存失败必须让调用方知道（参考实现同样会抛错），不能只打印警告。
+        save_best_host(host).map_err(TdxError::Io)?;
         Self::new(host, MAC_PORT, timeout)
     }
 

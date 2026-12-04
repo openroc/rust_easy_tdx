@@ -143,9 +143,9 @@ impl TdxClient {
         let Some((host, _)) = results.first() else {
             return Err(TdxError::Connection("没有可用的行情节点".to_string()));
         };
-        if let Err(e) = save_best_host(host) {
-            eprintln!("警告: 保存最佳主机失败: {e}");
-        }
+        // 保存失败必须让调用方知道（参考实现同样会抛错），不能只打印警告后
+        // 继续返回：否则用户以为主机已经记住，下次仍然连到旧节点。
+        save_best_host(host).map_err(TdxError::Io)?;
         Self::new(host, port, timeout)
     }
 

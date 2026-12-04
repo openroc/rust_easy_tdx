@@ -460,17 +460,27 @@ pub struct MacClient {
 
 impl MacClient {
     /// 惰性建立底层连接（首次使用时才真正连网）。
-    fn client(&mut self) -> PyResult<&mut easy_tdx_core::client::mac::MacClient> {
+    fn client(&mut self, py: Python<'_>) -> PyResult<&mut easy_tdx_core::client::mac::MacClient> {
         if self.inner.is_none() {
-            let inner = easy_tdx_core::client::mac::MacClient::with_full_options(
-                &self.host,
-                self.port,
-                self.timeout,
-                self.auto_reconnect,
-                self.heartbeat_interval,
-                !self.strict_host,
-            )
-            .map_err(py_err)?;
+            let host = self.host.clone();
+            let port = self.port;
+            let timeout = self.timeout;
+            let auto_reconnect = self.auto_reconnect;
+            let heartbeat_interval = self.heartbeat_interval;
+            let strict_host = !self.strict_host;
+            // 首次连接是阻塞网络调用：释放 GIL，避免连接期间冻住其它线程。
+            let inner = py
+                .allow_threads(|| {
+                    easy_tdx_core::client::mac::MacClient::with_full_options(
+                        &host,
+                        port,
+                        timeout,
+                        auto_reconnect,
+                        heartbeat_interval,
+                        strict_host,
+                    )
+                })
+                .map_err(py_err)?;
             self.inner = Some(inner);
         }
         self.inner
@@ -484,7 +494,7 @@ impl MacClient {
         C: Command + Sync,
         C::Response: Send,
     {
-        let client = self.client()?;
+        let client = self.client(py)?;
         py.allow_threads(|| client.execute(cmd)).map_err(py_err)
     }
 }
@@ -548,8 +558,9 @@ impl MacClient {
     }
 
     /// 建立连接（已连接时先关闭旧连接）。
-    fn connect(&mut self) -> PyResult<()> {
-        self.client()?.connect().map_err(py_err)
+    fn connect(&mut self, py: Python<'_>) -> PyResult<()> {
+        let client = self.client(py)?;
+        py.allow_threads(|| client.connect()).map_err(py_err)
     }
 
     /// 关闭连接。
@@ -560,14 +571,17 @@ impl MacClient {
     }
 
     /// 确保连接可用（断开时重建）。
-    fn ensure_connected(&mut self) -> PyResult<()> {
-        self.client()?.ensure_connected().map_err(py_err)
+    fn ensure_connected(&mut self, py: Python<'_>) -> PyResult<()> {
+        let client = self.client(py)?;
+        py.allow_threads(|| client.ensure_connected())
+            .map_err(py_err)
     }
 
     /// 并发测速候选 MAC 节点，按延迟升序返回 `(host, latency)`。
     #[staticmethod]
     #[pyo3(signature = (hosts=None, port=None, timeout=None))]
     fn ping_all(
+        py: Python<'_>,
         hosts: Option<Vec<String>>,
         port: Option<u16>,
         timeout: Option<f64>,
@@ -575,9 +589,8 @@ impl MacClient {
         let hosts = hosts.unwrap_or_else(easy_tdx_core::config::get_mac_hosts);
         let port = port.unwrap_or(MAC_PORT);
         let timeout = timeout.unwrap_or_else(easy_tdx_core::config::get_timeout);
-        Ok(easy_tdx_core::transport::sync::ping_all(
-            &hosts, port, timeout,
-        ))
+        // 测速是阻塞网络调用：释放 GIL。
+        Ok(py.allow_threads(|| easy_tdx_core::transport::sync::ping_all(&hosts, port, timeout)))
     }
 
     // ------------------------------------------------------------------ //

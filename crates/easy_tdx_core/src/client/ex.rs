@@ -144,9 +144,8 @@ impl ExTdxClient {
         let Some((host, _)) = results.first() else {
             return Err(TdxError::Connection("没有可用的扩展行情节点".to_string()));
         };
-        if let Err(e) = save_best_ex_host(host) {
-            eprintln!("警告: 保存最佳扩展行情主机失败: {e}");
-        }
+        // 保存失败必须让调用方知道（参考实现同样会抛错），不能只打印警告。
+        save_best_ex_host(host).map_err(TdxError::Io)?;
         Self::new(host, DEFAULT_EX_PORT, get_timeout())
     }
 
@@ -157,9 +156,8 @@ impl ExTdxClient {
         let Some((host, _)) = results.first() else {
             return Err(TdxError::Connection("没有可用的 MAC EX 节点".to_string()));
         };
-        if let Err(e) = save_best_mac_ex_host(host) {
-            eprintln!("警告: 保存最佳 MAC EX 主机失败: {e}");
-        }
+        // 保存失败必须让调用方知道（参考实现同样会抛错），不能只打印警告。
+        save_best_mac_ex_host(host).map_err(TdxError::Io)?;
         Self::new_mac(host, DEFAULT_EX_PORT, get_timeout())
     }
 

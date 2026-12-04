@@ -305,6 +305,7 @@ impl PyTdxClient {
     #[new]
     #[pyo3(signature = (host=None, port=None, timeout=None, auto_reconnect=true, heartbeat_interval=15.0, strict_host=false))]
     fn new(
+        py: Python<'_>,
         host: Option<String>,
         port: Option<u16>,
         timeout: Option<f64>,
@@ -315,15 +316,20 @@ impl PyTdxClient {
         let host = host.unwrap_or_else(easy_tdx_core::config::get_best_host);
         let port = port.unwrap_or_else(easy_tdx_core::config::get_port);
         let timeout = timeout.unwrap_or_else(easy_tdx_core::config::get_timeout);
-        let inner = easy_tdx_core::client::TdxClient::with_full_options(
-            &host,
-            port,
-            timeout,
-            auto_reconnect,
-            heartbeat_interval,
-            !strict_host,
-        )
-        .map_err(py_err)?;
+        // 连接是阻塞网络调用：释放 GIL，避免连接期间（最长一个超时）冻住
+        // 解释器里的其它线程。命令执行路径同样使用 allow_threads。
+        let inner = py
+            .allow_threads(|| {
+                easy_tdx_core::client::TdxClient::with_full_options(
+                    &host,
+                    port,
+                    timeout,
+                    auto_reconnect,
+                    heartbeat_interval,
+                    !strict_host,
+                )
+            })
+            .map_err(py_err)?;
         Ok(Self { inner })
     }
 
@@ -344,14 +350,18 @@ impl PyTdxClient {
     }
 
     /// 确保连接可用（断开时重建）。
-    fn ensure_connected(&mut self) -> PyResult<()> {
-        self.inner.ensure_connected().map_err(py_err)
+    fn ensure_connected(&mut self, py: Python<'_>) -> PyResult<()> {
+        // 重连是阻塞网络调用：释放 GIL。
+        let inner = &mut self.inner;
+        py.allow_threads(|| inner.ensure_connected())
+            .map_err(py_err)
     }
 
     /// 并发测速候选节点，按延迟升序返回 `(host, latency)`。
     #[staticmethod]
     #[pyo3(signature = (hosts=None, port=None, timeout=None))]
     fn ping_all(
+        py: Python<'_>,
         hosts: Option<Vec<String>>,
         port: Option<u16>,
         timeout: Option<f64>,
@@ -359,9 +369,8 @@ impl PyTdxClient {
         let hosts = hosts.unwrap_or_else(easy_tdx_core::config::get_known_hosts);
         let port = port.unwrap_or_else(easy_tdx_core::config::get_port);
         let timeout = timeout.unwrap_or_else(easy_tdx_core::config::get_timeout);
-        Ok(easy_tdx_core::transport::sync::ping_all(
-            &hosts, port, timeout,
-        ))
+        // 测速是阻塞网络调用：释放 GIL。
+        Ok(py.allow_threads(|| easy_tdx_core::transport::sync::ping_all(&hosts, port, timeout)))
     }
 
     fn get_security_quotes<'py>(
@@ -878,6 +887,7 @@ fn save_best_mac_ex_host(host: String) -> PyResult<()> {
 #[pyfunction]
 #[pyo3(signature = (hosts=None, port=None, timeout=None))]
 fn ping_all(
+    py: Python<'_>,
     hosts: Option<Vec<String>>,
     port: Option<u16>,
     timeout: Option<f64>,
@@ -885,9 +895,8 @@ fn ping_all(
     let hosts = hosts.unwrap_or_else(easy_tdx_core::config::get_known_hosts);
     let port = port.unwrap_or_else(easy_tdx_core::config::get_port);
     let timeout = timeout.unwrap_or_else(easy_tdx_core::config::get_timeout);
-    Ok(easy_tdx_core::transport::sync::ping_all(
-        &hosts, port, timeout,
-    ))
+    // 测速是阻塞网络调用：释放 GIL。
+    Ok(py.allow_threads(|| easy_tdx_core::transport::sync::ping_all(&hosts, port, timeout)))
 }
 
 /// MAC 字段预设的位号列表（供 Python 层构造字段选择）。

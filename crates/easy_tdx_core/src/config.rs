@@ -123,10 +123,34 @@ fn load() -> Map<String, Value> {
         Ok(Value::Object(map)) => map,
         _ => {
             // 配置文件损坏：先备份一份，避免下次保存直接覆盖用户数据。
-            let backup = path.with_file_name("config.json.corrupt");
-            let _ = fs::copy(&path, &backup);
+            backup_corrupt(&path);
             Map::new()
         }
+    }
+}
+
+/// 把损坏的配置文件另存为备份。
+///
+/// 已有备份时**不覆盖**：第一次损坏时的原始内容最有价值（后续的损坏往往
+/// 是同一个文件被反复覆盖产生的），因此依次使用 `config.json.corrupt`、
+/// `config.json.corrupt.2`、`config.json.corrupt.3` … 直到找到空文件名。
+fn backup_corrupt(path: &std::path::Path) {
+    let Some(dir) = path.parent() else {
+        return;
+    };
+    for index in 0..100u32 {
+        let name = if index == 0 {
+            "config.json.corrupt".to_string()
+        } else {
+            format!("config.json.corrupt.{index}")
+        };
+        let backup = dir.join(name);
+        if backup.exists() {
+            continue;
+        }
+        // 复制失败（例如没有权限）不影响读取：直接用默认值继续。
+        let _ = fs::copy(path, &backup);
+        return;
     }
 }
 
@@ -371,20 +395,26 @@ pub fn use_setup_cmd3() -> bool {
         .unwrap_or(false)
 }
 
-/// 当前 UTC 时间（ISO 8601，秒精度，带 `Z` 后缀表示 UTC）。
+/// 当前时间（ISO 8601，微秒精度，上海时区 `+08:00`）。
+///
+/// 与参考实现 `datetime.now(ZoneInfo("Asia/Shanghai")).isoformat()` 一致：
+/// 中国自 1991 年起不再实行夏令时，偏移量固定为 +08:00，因此不需要时区库。
 fn now_iso8601() -> String {
-    let secs = SystemTime::now()
+    let now = SystemTime::now()
         .duration_since(UNIX_EPOCH)
-        .map(|d| d.as_secs())
-        .unwrap_or(0);
-    let days = (secs / 86_400) as i64;
-    let rem = secs % 86_400;
+        .unwrap_or_default();
+    /// 上海时区偏移（秒）。
+    const SHANGHAI_OFFSET: i64 = 8 * 3600;
+    let local = now.as_secs() as i64 + SHANGHAI_OFFSET;
+    let days = local.div_euclid(86_400);
+    let rem = local.rem_euclid(86_400);
     let (year, month, day) = civil_from_days(days);
     format!(
-        "{year:04}-{month:02}-{day:02}T{:02}:{:02}:{:02}Z",
+        "{year:04}-{month:02}-{day:02}T{:02}:{:02}:{:02}.{:06}+08:00",
         rem / 3600,
         (rem % 3600) / 60,
-        rem % 60
+        rem % 60,
+        now.subsec_micros()
     )
 }
 
@@ -405,6 +435,37 @@ fn civil_from_days(z: i64) -> (i64, u32, u32) {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::sync::Mutex;
+
+    /// 配置相关测试会修改**进程级**的环境变量（`EASY_TDX_CONFIG_DIR`），
+    /// 必须串行执行，否则并行测试会互相污染配置目录。
+    static ENV_LOCK: Mutex<()> = Mutex::new(());
+
+    /// (年, 月, 日) → 自 1970-01-01 起的天数（`civil_from_days` 的逆运算）。
+    fn days_from_civil(year: i64, month: u32, day: u32) -> i64 {
+        let y = if month <= 2 { year - 1 } else { year };
+        let era = if y >= 0 { y } else { y - 399 } / 400;
+        let yoe = (y - era * 400) as u64;
+        let mp = if month > 2 { month - 3 } else { month + 9 } as u64;
+        let doy = (153 * mp + 2) / 5 + day as u64 - 1;
+        let doe = yoe * 365 + yoe / 4 - yoe / 100 + doy;
+        era * 146_097 + doe as i64 - 719_468
+    }
+
+    /// 解析 `2026-12-04T11:28:01.123456+08:00` → Unix 秒。
+    fn parse_shanghai_stamp(stamp: &str) -> i64 {
+        let (date, time) = stamp.split_once('T').expect("时间戳格式");
+        let mut date_parts = date.split('-');
+        let year: i64 = date_parts.next().unwrap().parse().unwrap();
+        let month: u32 = date_parts.next().unwrap().parse().unwrap();
+        let day: u32 = date_parts.next().unwrap().parse().unwrap();
+        let hms = time.split('.').next().unwrap();
+        let mut time_parts = hms.split(':');
+        let hour: i64 = time_parts.next().unwrap().parse().unwrap();
+        let minute: i64 = time_parts.next().unwrap().parse().unwrap();
+        let second: i64 = time_parts.next().unwrap().parse().unwrap();
+        days_from_civil(year, month, day) * 86_400 + hour * 3600 + minute * 60 + second - 8 * 3600
+    }
 
     #[test]
     fn civil_from_days_matches_known_dates() {
@@ -413,9 +474,85 @@ mod tests {
         assert_eq!(civil_from_days(20_729), (2026, 10, 3));
     }
 
+    #[test]
+    fn days_from_civil_is_the_inverse_of_civil_from_days() {
+        for days in [0i64, 1, 19_723, 20_729, 40_000] {
+            let (y, m, d) = civil_from_days(days);
+            assert_eq!(days_from_civil(y, m, d), days);
+        }
+    }
+
+    #[test]
+    fn timestamp_is_shanghai_iso8601() {
+        let _guard = ENV_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+        let dir = std::env::temp_dir().join("easy_tdx_core_config_stamp_test");
+        let _ = fs::remove_dir_all(&dir);
+        env::set_var("EASY_TDX_CONFIG_DIR", &dir);
+
+        save_best_host("1.2.3.4").unwrap();
+        let text = fs::read_to_string(config_file()).unwrap();
+        let value: Value = serde_json::from_str(&text).unwrap();
+        let stamp = value
+            .get("best_host_updated_at")
+            .and_then(Value::as_str)
+            .expect("应当写入时间戳");
+        // 形如 2026-12-04T11:28:01.123456+08:00
+        assert!(stamp.ends_with("+08:00"), "{stamp}");
+        let (date, time) = stamp.split_once('T').expect("时间戳格式");
+        assert_eq!(date.len(), 10, "{stamp}");
+        let (hms, frac) = time.split_once('.').expect("时间戳格式");
+        assert_eq!(hms.len(), 8, "{stamp}");
+        assert_eq!(frac.len(), 6 + 6, "{stamp}"); // 6 位微秒 + "+08:00"
+                                                  // 时间戳应当就是「当前时间 + 8 小时」。
+        let now = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .unwrap()
+            .as_secs() as i64;
+        let parsed = parse_shanghai_stamp(stamp);
+        assert!(
+            (parsed - now).abs() <= 2,
+            "{stamp}（解析为 {parsed}，当前 {now}）"
+        );
+
+        let _ = fs::remove_dir_all(&dir);
+        env::remove_var("EASY_TDX_CONFIG_DIR");
+    }
+
+    #[test]
+    fn corrupted_config_is_backed_up_without_overwriting_the_first_backup() {
+        let _guard = ENV_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+        let dir = std::env::temp_dir().join("easy_tdx_core_config_corrupt_test");
+        let _ = fs::remove_dir_all(&dir);
+        env::set_var("EASY_TDX_CONFIG_DIR", &dir);
+        fs::create_dir_all(&dir).unwrap();
+
+        // 第一次损坏：备份为 config.json.corrupt
+        fs::write(config_file(), "{ broken one").unwrap();
+        assert_eq!(get_best_host(), FALLBACK_HOSTS[0]);
+        let first_backup = dir.join("config.json.corrupt");
+        assert!(first_backup.exists(), "应当生成损坏备份");
+        assert_eq!(fs::read_to_string(&first_backup).unwrap(), "{ broken one");
+
+        // 第二次损坏：不能覆盖已有备份，另存为 config.json.corrupt.1
+        fs::write(config_file(), "{ broken two").unwrap();
+        assert_eq!(get_best_host(), FALLBACK_HOSTS[0]);
+        assert_eq!(
+            fs::read_to_string(&first_backup).unwrap(),
+            "{ broken one",
+            "已有备份不能被覆盖"
+        );
+        let second_backup = dir.join("config.json.corrupt.1");
+        assert!(second_backup.exists(), "应当另存一份备份");
+        assert_eq!(fs::read_to_string(&second_backup).unwrap(), "{ broken two");
+
+        let _ = fs::remove_dir_all(&dir);
+        env::remove_var("EASY_TDX_CONFIG_DIR");
+    }
+
     // 环境变量是进程全局的，相关断言集中在一个用例里，避免并行测试互相干扰。
     #[test]
     fn env_overrides_config_and_persists_best_host() {
+        let _guard = ENV_LOCK.lock().unwrap_or_else(|e| e.into_inner());
         let dir = std::env::temp_dir().join("easy_tdx_core_config_test");
         let _ = fs::remove_dir_all(&dir);
         env::set_var("EASY_TDX_CONFIG_DIR", &dir);

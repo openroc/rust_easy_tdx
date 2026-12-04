@@ -415,6 +415,27 @@ report) makes most public TDX servers silently drop market data: K-line/quotes
 responses shrink to a 2-byte body (`0x0320`) with no records. Set
 `EASY_TDX_SETUP_CMD3=1` only for servers that explicitly require cmd3.
 
+The reference `easy_tdx` implementation always sends cmd1 + cmd2 + cmd3, so this
+is a deliberate deviation (see the table below).
+
+### 与参考实现（`easy_tdx`）的差异
+
+本项目以参考实现为基准，但在下列几处**有意偏离**，全部为实测结论：
+
+| 项目 | 参考实现 | 本项目 | 原因 |
+| --- | --- | --- | --- |
+| 握手命令 | 固定发送 cmd1+cmd2+cmd3 | 默认只发 cmd1+cmd2（`EASY_TDX_SETUP_CMD3=1` 可恢复） | 发 cmd3 会让多数公共服务器静默丢弃行情（响应只剩 2 字节 `0x0320`） |
+| ex 协议登录 | 不发登录命令 | 连接后恒发一次登录（`0x2454`） | ex 服务器未登录时只应答 `get_instrument_count`，其余命令读超时 |
+| 握手响应被截断 | 继续使用已经错位的流 | 直接判定连接失败 | 错位后第一个业务命令会解析出完全错误的数据且不报错 |
+| 握手残留字节 | 不处理 | 握手结束后丢弃残留字节 | 迟到的握手响应会污染第一个业务命令 |
+| 连接已损坏 | 仍往死 socket 写，白等一个完整读超时 | 立即报错（提示重连） | 避免无谓等待 |
+| 关闭连接 | 先 join 心跳线程（最多 2 秒）再关 socket | 先关 socket 再停心跳（最多 2 秒） | 心跳阻塞在读上时不会把 `close()` 拖到超时 |
+| 断线重连 | 同一台主机重试 4 次，不做节点切换 | 复用上次探测到的节点排名，失败后重新探测 | 参考实现实际上没有故障转移 |
+| 配置损坏 | 静默忽略 | 另存为 `config.json.corrupt`（已有备份不覆盖） | 避免用户数据被直接覆盖 |
+| 配置时间戳 | `best_host` 用上海时区，`best_ex_host` / `best_mac_ex_host` 用 naive 本地时间 | 统一为上海时区 ISO 8601（微秒 + `+08:00`） | 与参考实现的 `best_host` 格式一致，同时消除两种格式并存 |
+| `from_best_host` 保存失败 | 抛错 | 抛错 | 与参考实现一致（不静默吞掉写入失败） |
+| GIL | 纯 Python 实现天然释放 | 连接 / 测速路径用 `allow_threads` 释放 | 避免连接期间（最长一个超时）冻住整个解释器 |
+
 ### Python usage
 
 ```python

@@ -12,7 +12,8 @@ GIL，同进程内的 mock 服务器线程会因此无法运行（无法回应�
 模式：
 
 * ``setup_only``：回应握手（两个请求各回一个空帧），之后保持沉默；
-* ``truncated``：第一个握手请求正常回应，第二个只回半截帧头。
+* ``truncated``：第一个握手请求正常回应，第二个只回半截帧头；
+* ``silent``：接受连接但完全不回应（客户端会等到读超时）。
 """
 
 from __future__ import annotations
@@ -85,9 +86,24 @@ def _truncated(conn: socket.socket) -> None:
     time.sleep(10.0)
 
 
+def _silent(conn: socket.socket) -> None:
+    """接受连接后完全不回应（模拟无响应服务器），用于观察客户端的超时行为。"""
+    conn.settimeout(30.0)
+    while True:
+        try:
+            data = conn.recv(4096)
+        except socket.timeout:
+            continue
+        except OSError:
+            break
+        if not data:
+            break
+
+
 _MODES = {
     "setup_only": _setup_only,
     "truncated": _truncated,
+    "silent": _silent,
 }
 
 
