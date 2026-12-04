@@ -1080,6 +1080,8 @@ pub fn build_bitmap(bits: &[u8], exclude_flags: u32) -> Vec<u8> {
     let mut out = vec![0u8; 20];
     for &bit in bits {
         if bit > MAX_FIELD_BIT {
+            // 低层辅助函数按"忽略"处理（对应既有单测）；是否合法由
+            // FieldSelection::validate() / Command::validate() 判定。
             continue;
         }
         out[bit as usize / 8] |= 1 << (bit % 8);

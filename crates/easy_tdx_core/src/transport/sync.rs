@@ -163,6 +163,8 @@ impl TdxConnection {
 
     /// 执行一条命令：发送请求，读取响应并解析。
     pub fn execute<C: Command>(&self, cmd: &C) -> Result<C::Response> {
+        // 发包前先校验参数，避免把非法请求写进 socket。
+        cmd.validate()?;
         let request = cmd.build_request();
         self.last_active.store(now_millis(), Ordering::Relaxed);
         let mut stream = self

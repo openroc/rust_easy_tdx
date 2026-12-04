@@ -87,6 +87,19 @@ def _fields_to_bits(fields: Any) -> list[int] | None:
     return selection.bits()
 
 
+def _exclude_flags_bits(exclude_flags: Any) -> list[int]:
+    """把排除标志转换为 Rust 层使用的位号列表，并校验 1 字节上限。
+
+    排除标志在线上只占 1 字节，各位之和超过 255 时参考实现会抛
+    ``struct.error``；这里提前报错，避免回绕成另一种过滤条件。
+    """
+    flags = [int(f) for f in (exclude_flags or [])]
+    total = sum(flags)
+    if total > 0xFF:
+        raise ValueError(f"排除标志之和 {total} 超出 1 字节可表示范围（0..=255）")
+    return flags
+
+
 # =========================================================================== #
 # 数据整形辅助
 # =========================================================================== #
@@ -369,6 +382,7 @@ class MacClient:
         """
         if fields is None:
             fields = PresetField.BASIC + PresetField.VOLUME
+        flags = _exclude_flags_bits(exclude_flags)
         all_quotes: list[MacQuoteField] = []
         fetched = 0
         offset = start
@@ -383,7 +397,7 @@ class MacClient:
                 offset,
                 page_size,
                 _fields_to_bits(fields),
-                [int(f) for f in (exclude_flags or [])],
+                flags,
             )
             batch = [_quote_to_model(r) for r in rows]
             if not batch:
@@ -742,6 +756,7 @@ class MacClient:
             exclude_flags: 过滤标志列表。
         """
         board_code = _convert_board_code(board_symbol)
+        flags = _exclude_flags_bits(exclude_flags)
         all_quotes: list[MacQuoteField] = []
         fetched = 0
         offset = 0
@@ -755,7 +770,7 @@ class MacClient:
                 offset,
                 page_size,
                 _fields_to_bits(fields),
-                [int(f) for f in (exclude_flags or [])],
+                flags,
             )
             batch = [_quote_to_model(r) for r in rows]
             if not batch:

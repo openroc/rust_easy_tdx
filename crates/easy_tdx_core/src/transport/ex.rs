@@ -126,6 +126,8 @@ impl ExConnection {
 
     /// 执行一条命令：发送请求，读取响应并解析。
     pub fn execute<C: Command>(&self, cmd: &C) -> Result<C::Response> {
+        // 发包前先校验参数，避免把非法请求写进 socket。
+        cmd.validate()?;
         let mut request = cmd.build_request();
         if self.mac_ex_mode && !request.is_empty() && request[0] == NORMAL_HEAD_FLAG {
             request[0] = MAC_EX_HEAD_FLAG;

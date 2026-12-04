@@ -73,12 +73,32 @@ impl Command for BoardMembersQuotesCmd {
             .exclude_flags
             .iter()
             .fold(0u32, |acc, f| acc + *f as u32);
+        // validate() 已保证 b1 <= 0xFF；这里兜底避免回绕成错误的过滤字节。
+        debug_assert!(b1 <= 0xFF, "排除标志之和溢出，validate() 未被调用");
         body.push(0);
         body.push((b1 & 0xFF) as u8);
         body.push(0);
         body.push(1);
 
         build_mac_request_default(0x122C, &body)
+    }
+
+    fn validate(&self) -> Result<()> {
+        // 位图只有 16 字节，位号 >= 128 的字段无法表达（参考实现会抛
+        // OverflowError）；静默丢弃会让服务端少返回字段且调用方无感知。
+        self.fields.validate()?;
+        // 排除位只占 1 字节，和超过 255 时参考实现会抛 struct.error，
+        // 回绕则会向服务端表达另一种过滤条件。
+        let sum = self
+            .exclude_flags
+            .iter()
+            .fold(0u32, |acc, f| acc + *f as u32);
+        if sum > 0xFF {
+            return Err(crate::error::TdxError::InvalidArgument(format!(
+                "排除标志之和 {sum} 超出 1 字节可表示范围（0..=255）"
+            )));
+        }
+        Ok(())
     }
 
     fn parse_response(&self, body: &[u8]) -> Result<Self::Response> {
@@ -205,5 +225,39 @@ mod tests {
         assert_eq!(r.fields[1].1, MacFieldValue::F32(10.75));
         assert_eq!(r.fields[2].0, "vol");
         assert_eq!(r.fields[2].1, MacFieldValue::U32(123456));
+    }
+
+    #[test]
+    fn validate_rejects_high_field_bits() {
+        // 位图只有 16 字节，位号 >= 128 的字段无法表达；静默丢弃会让服务端
+        // 少返回字段且调用方无感知（参考实现会抛 OverflowError）。
+        let cmd = BoardMembersQuotesCmd::new(881001, SortType::ChangePct, 0, 80)
+            .with_fields(FieldSelection::from_bits([128u8]));
+        let err = cmd.validate().unwrap_err();
+        assert!(err.to_string().contains("128"), "unexpected error: {err}");
+    }
+
+    #[test]
+    fn validate_rejects_exclude_flags_overflow() {
+        // 排除位只占 1 字节：Registration(128) × 2 = 256，回绕会向服务端
+        // 表达另一种过滤条件（参考实现会抛 struct.error）。
+        let cmd = BoardMembersQuotesCmd::new(881001, SortType::ChangePct, 0, 80)
+            .with_exclude_flags(vec![FilterType::Registration, FilterType::Registration]);
+        let err = cmd.validate().unwrap_err();
+        assert!(err.to_string().contains("256"), "unexpected error: {err}");
+
+        // 全部排除位之和恰好 255 时仍然合法
+        let cmd = BoardMembersQuotesCmd::new(881001, SortType::ChangePct, 0, 80)
+            .with_exclude_flags(vec![
+                FilterType::New,
+                FilterType::Kc,
+                FilterType::St,
+                FilterType::Cy,
+                FilterType::HkConnect,
+                FilterType::Bj,
+                FilterType::Approval,
+                FilterType::Registration,
+            ]);
+        assert!(cmd.validate().is_ok());
     }
 }

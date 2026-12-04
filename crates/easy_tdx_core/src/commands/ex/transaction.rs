@@ -75,6 +75,19 @@ impl Command for GetExTransactionDataCmd {
         body
     }
 
+    fn validate(&self) -> Result<()> {
+        // 起始位置在线上是 4 字节有符号（参考实现 `struct.pack("<i")`，
+        // 越界会抛 struct.error）；直接 as 转换会把它变成负数。
+        if self.start > i32::MAX as u32 {
+            return Err(crate::error::TdxError::InvalidArgument(format!(
+                "扩展行情起始位置 {} 超出 i32 可表示范围（0..={}）",
+                self.start,
+                i32::MAX
+            )));
+        }
+        Ok(())
+    }
+
     fn parse_response(&self, body: &[u8]) -> Result<Self::Response> {
         if body.len() < 16 {
             return Ok(Vec::new());
@@ -121,6 +134,19 @@ impl Command for GetExHistoryTransactionDataCmd {
         body
     }
 
+    fn validate(&self) -> Result<()> {
+        // 起始位置在线上是 4 字节有符号（参考实现 `struct.pack("<i")`，
+        // 越界会抛 struct.error）；直接 as 转换会把它变成负数。
+        if self.start > i32::MAX as u32 {
+            return Err(crate::error::TdxError::InvalidArgument(format!(
+                "扩展行情起始位置 {} 超出 i32 可表示范围（0..={}）",
+                self.start,
+                i32::MAX
+            )));
+        }
+        Ok(())
+    }
+
     fn parse_response(&self, body: &[u8]) -> Result<Self::Response> {
         if body.len() < 16 {
             return Ok(Vec::new());
@@ -148,6 +174,22 @@ mod tests {
             cmd.build_request(),
             hex_bytes("01010800030112001200fc231e49464c300000000000000000000807")
         );
+    }
+
+    #[test]
+    fn validate_rejects_out_of_range_start() {
+        // 起始位置在线上是 4 字节有符号；直接 as 转换会把它变成负数
+        // （参考实现会抛 struct.error）。
+        let cmd = GetExTransactionDataCmd::new(30, "IFL0", u32::MAX, 1800);
+        let err = cmd.validate().unwrap_err();
+        assert!(err.to_string().contains("i32"), "unexpected error: {err}");
+
+        let cmd = GetExHistoryTransactionDataCmd::new(30, "IFL0", 20240102, u32::MAX, 1800);
+        assert!(cmd.validate().is_err());
+
+        assert!(GetExTransactionDataCmd::new(30, "IFL0", 0, 1800)
+            .validate()
+            .is_ok());
     }
 
     #[test]

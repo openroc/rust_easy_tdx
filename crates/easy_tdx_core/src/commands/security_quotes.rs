@@ -67,10 +67,16 @@ fn read_i16(body: &[u8], pos: usize, ctx: &str) -> Result<i16> {
     Ok(read_u16(body, pos, ctx)? as i16)
 }
 
-fn decode_code(bytes: &[u8]) -> String {
-    String::from_utf8_lossy(bytes)
-        .trim_end_matches('\0')
-        .to_string()
+/// 解码 6 字节代码字段。
+///
+/// 严格 UTF-8 解码（与参考实现 `code_b.decode("utf-8")` 一致）：
+/// 有损解码会把非法字节换成 U+FFFD，而代码前缀决定价格小数位
+/// （见 [`price_decimal_digits`]），一个替换字符就会让整条记录的价格
+/// 差 10 倍且不报错。
+fn decode_code(bytes: &[u8]) -> Result<String> {
+    let text = std::str::from_utf8(bytes)
+        .map_err(|e| TdxError::Decode(format!("security_quotes 代码字段不是合法 UTF-8: {e}")))?;
+    Ok(text.trim_end_matches('\0').to_string())
 }
 
 impl Command for GetSecurityQuotesCmd {
@@ -175,7 +181,7 @@ impl Command for GetSecurityQuotesCmd {
             let market = Market::from_u8(market_b).ok_or_else(|| {
                 TdxError::Decode(format!("security_quotes 非法 market 值: {market_b}"))
             })?;
-            let code = decode_code(code_b);
+            let code = decode_code(code_b)?;
             let digits = price_decimal_digits(market, &code);
             let divisor = 10f64.powi(digits as i32);
 
@@ -279,5 +285,17 @@ mod tests {
         let req = cmd.build_request();
         let expected = hex_bytes("0c0120630002130013003e050500000000000000010001363030303030");
         assert_eq!(req, expected);
+    }
+
+    #[test]
+    fn invalid_utf8_code_is_rejected() {
+        // 代码字段是严格 UTF-8：有损解码会把它变成 U+FFFD，而代码前缀
+        // 决定价格小数位，一个替换字符就会让整条记录的价格差 10 倍且不报错。
+        // 参考实现 `code_b.decode("utf-8")` 同样会抛错。
+        let mut body = fixture_bytes();
+        body[5..11].copy_from_slice(&[0xFF, 0xFE, b'0', b'0', b'0', b'0']);
+        let cmd = GetSecurityQuotesCmd::new(vec![(Market::Sh, "600000".into())]).unwrap();
+        let err = cmd.parse_response(&body).unwrap_err();
+        assert!(err.to_string().contains("UTF-8"), "unexpected error: {err}");
     }
 }

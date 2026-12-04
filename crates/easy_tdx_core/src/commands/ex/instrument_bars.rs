@@ -44,6 +44,19 @@ impl Command for GetExInstrumentBarsCmd {
         body
     }
 
+    fn validate(&self) -> Result<()> {
+        // 类别字段在线上是 2 字节无符号（参考实现 `struct.pack("<H")`，
+        // 越界会抛 struct.error）；直接 as 转换会把负数变成 65535，
+        // 让服务端返回另一种查询的结果。
+        if !(0..=u16::MAX as i32).contains(&self.category) {
+            return Err(crate::error::TdxError::InvalidArgument(format!(
+                "扩展行情 K 线类别 {} 超出 u16 可表示范围（0..=65535）",
+                self.category
+            )));
+        }
+        Ok(())
+    }
+
     fn parse_response(&self, body: &[u8]) -> Result<Self::Response> {
         let mut pos = 18usize; // skip 18-byte header
         if pos + 2 > body.len() {
@@ -107,6 +120,19 @@ mod tests {
             cmd.build_request(),
             hex_bytes("0101086a010116001600ff231e49464c3000000000000300010000000000bc02")
         );
+    }
+
+    #[test]
+    fn validate_rejects_out_of_range_category() {
+        // 类别字段在线上是 2 字节无符号；直接 as 转换会把负数变成 65535，
+        // 让服务端返回另一种查询的结果（参考实现会抛 struct.error）。
+        let cmd = GetExInstrumentBarsCmd::new(-1, 30, "IFL0", 0, 700);
+        let err = cmd.validate().unwrap_err();
+        assert!(err.to_string().contains("-1"), "unexpected error: {err}");
+
+        assert!(GetExInstrumentBarsCmd::new(3, 30, "IFL0", 0, 700)
+            .validate()
+            .is_ok());
     }
 
     #[test]
