@@ -1,0 +1,156 @@
+name: Release
+
+# 打 tag 即发布：
+#   git tag v0.1.0 && git push origin v0.1.0
+#
+# 流程：各平台构建 wheel/sdist -> 建 GitHub Release -> 推到 PyPI。
+# PyPI 用 trusted publishing（OIDC），不需要在仓库里存 API token；
+# 需要先在 PyPI 上给本仓库登记 pending publisher：
+#   项目名 easy-tdx-rust，Owner openroc，仓库 rust_easy_tdx，
+#   Workflow 名字 release.yml，Environment 名字 pypi。
+
+on:
+  push:
+    tags: ['v*']
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: '要发布的 tag（如 v0.1.0）'
+        required: true
+        default: 'v0.1.0'
+
+env:
+  CARGO_TERM_COLOR: always
+  PYTHONUTF8: '1'
+
+permissions:
+  contents: read
+
+jobs:
+  wheels:
+    name: wheel (${{ matrix.os }}, py${{ matrix.python-version }})
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest, macos-latest]
+        python-version: ['3.10', '3.11', '3.12', '3.13']
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: dtolnay/rust-toolchain@stable
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: ${{ matrix.python-version }}
+
+      - name: Build wheel
+        run: |
+          pip install maturin
+          maturin build --release --out dist
+
+      - name: Smoke test
+        shell: bash
+        run: |
+          python -m pip install --force-reinstall --no-deps dist/*.whl
+          python -c "import easy_tdx; from easy_tdx import TdxClient; print(easy_tdx.__file__)"
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: wheel-${{ matrix.os }}-py${{ matrix.python-version }}
+          path: dist/*.whl
+          if-no-files-found: error
+
+  wheels-macos-x86_64:
+    # Intel Mac 的 wheel：从 arm64 runner 交叉编译（macos-latest 已是 arm64，
+    # macos-13 退役后没有 x86_64 runner 了）。
+    name: wheel (macos-latest, x86_64)
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: x86_64-apple-darwin
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.13'
+
+      - name: Build wheel (cross)
+        run: |
+          pip install maturin
+          maturin build --release --out dist --target x86_64-apple-darwin
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: wheel-macos-x86_64
+          path: dist/*.whl
+          if-no-files-found: error
+
+  sdist:
+    name: sdist
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: dtolnay/rust-toolchain@stable
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.13'
+
+      - name: Build sdist
+        run: |
+          pip install maturin
+          maturin sdist --out dist
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: sdist
+          path: dist/*.tar.gz
+          if-no-files-found: error
+
+  github-release:
+    name: GitHub Release
+    needs: [wheels, wheels-macos-x86_64, sdist]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          path: dist
+          merge-multiple: true
+
+      - name: Create or update release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ github.event.inputs.tag || github.ref_name }}
+        run: |
+          ls -l dist
+          if gh release view "$TAG" >/dev/null 2>&1; then
+            gh release upload "$TAG" dist/* --clobber
+          else
+            gh release create "$TAG" dist/* --title "$TAG" --generate-notes
+          fi
+
+  pypi:
+    name: Publish to PyPI
+    needs: [github-release]
+    runs-on: ubuntu-latest
+    environment:
+      name: pypi
+      url: https://pypi.org/project/easy-tdx-rust/
+    permissions:
+      id-token: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          path: dist
+          merge-multiple: true
+
+      - uses: pypa/gh-action-pypi-publish@release/v1
+        with:
+          packages-dir: dist/
+          skip-existing: true

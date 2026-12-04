@@ -26,6 +26,12 @@ classifiers = [
 ]
 dependencies = ["pandas>=2.0,<3", "numpy>=1.23"]
 
+[project.urls]
+Homepage = "https://github.com/openroc/rust_easy_tdx"
+Repository = "https://github.com/openroc/rust_easy_tdx"
+Issues = "https://github.com/openroc/rust_easy_tdx/issues"
+Changelog = "https://github.com/openroc/rust_easy_tdx/releases"
+
 [project.optional-dependencies]
 dev = ["maturin>=1.7,<2"]
 
