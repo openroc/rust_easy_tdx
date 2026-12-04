@@ -18,7 +18,7 @@ use crate::config::{
 use crate::error::{Result, TdxError};
 use crate::transport::ex::{ping_ex_all, ExConnection, DEFAULT_EX_PORT, DEFAULT_EX_TIMEOUT};
 
-use super::{probe_timeout, RETRY_DELAYS};
+use super::{probe_timeout, select_best_host, RETRY_DELAYS};
 
 /// 扩展行情同步客户端：封装连接生命周期与断线重连。
 pub struct ExTdxClient {
@@ -141,24 +141,20 @@ impl ExTdxClient {
     pub fn from_best_host(hosts: Option<Vec<String>>) -> Result<Self> {
         let hosts = hosts.unwrap_or_else(get_ex_hosts);
         let results = ping_ex_all(Some(&hosts), DEFAULT_EX_PORT, DEFAULT_EX_TIMEOUT);
-        let Some((host, _)) = results.first() else {
-            return Err(TdxError::Connection("没有可用的扩展行情节点".to_string()));
-        };
+        let host = select_best_host(&hosts, &results)?;
         // 保存失败必须让调用方知道（参考实现同样会抛错），不能只打印警告。
-        save_best_ex_host(host).map_err(TdxError::Io)?;
-        Self::new(host, DEFAULT_EX_PORT, get_timeout())
+        save_best_ex_host(&host).map_err(TdxError::Io)?;
+        Self::new(&host, DEFAULT_EX_PORT, get_timeout())
     }
 
     /// 测速所有候选 MAC EX 节点，选取延迟最低者连接，并写入配置文件。
     pub fn from_best_mac_host(hosts: Option<Vec<String>>) -> Result<Self> {
         let hosts = hosts.unwrap_or_else(get_mac_ex_hosts);
         let results = ping_ex_all(Some(&hosts), DEFAULT_EX_PORT, DEFAULT_EX_TIMEOUT);
-        let Some((host, _)) = results.first() else {
-            return Err(TdxError::Connection("没有可用的 MAC EX 节点".to_string()));
-        };
+        let host = select_best_host(&hosts, &results)?;
         // 保存失败必须让调用方知道（参考实现同样会抛错），不能只打印警告。
-        save_best_mac_ex_host(host).map_err(TdxError::Io)?;
-        Self::new_mac(host, DEFAULT_EX_PORT, get_timeout())
+        save_best_mac_ex_host(&host).map_err(TdxError::Io)?;
+        Self::new_mac(&host, DEFAULT_EX_PORT, get_timeout())
     }
 
     pub fn host(&self) -> &str {

@@ -106,6 +106,7 @@ python examples/03_kline/security_bars.py
 | `ex_history_minute_time.py` | `get_history_minute_time_data` |
 | `ex_transaction.py` | `get_transaction_data` |
 | `ex_history_transaction.py` | `get_history_transaction_data` |
+| `ex_mac_ex_mode.py` | `mac_ex_mode`（EX / MAC EX 的模式位） |
 
 ### 11_mac —— MAC 协议
 

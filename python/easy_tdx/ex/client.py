@@ -13,6 +13,7 @@ from typing import Any
 import pandas as pd
 
 from .. import _core, _df
+from .._hosts import select_best_host
 from .._async import AsyncClientBase
 from ._hk_transaction import (
     fetch_all_hk_transactions,
@@ -137,6 +138,8 @@ class ExTdxClient:
         self._timeout = timeout
         self._auto_reconnect = auto_reconnect
         self._client: Any = None
+        # 是否为 MAC EX 模式（请求首字节被改写）：与底层 Rust 客户端一致。
+        self._mac_ex_mode = False
 
     # ------------------------------------------------------------------ #
     # 连接管理
@@ -148,6 +151,11 @@ class ExTdxClient:
         if self._client is not None:
             return self._client.host
         return self._host
+
+    @property
+    def mac_ex_mode(self) -> bool:
+        """是否为 MAC EX 模式（请求首字节由 ``0x1C`` 改写为 ``0x01``）。"""
+        return self._mac_ex_mode
 
     @property
     def port(self) -> int:
@@ -206,8 +214,7 @@ class ExTdxClient:
         if hosts is None:
             hosts = _core.get_ex_hosts()
         ranked = _core.ExTdxClient.ping_all(hosts, port, ping_timeout)
-        best = ranked[0][0] if ranked else hosts[0]
-        _core.save_best_ex_host(best)
+        best = select_best_host(hosts, ranked, _core.save_best_ex_host)
         return cls(best, port, timeout, auto_reconnect)
 
     @staticmethod
@@ -379,6 +386,8 @@ class MacExClient:
         self._timeout = timeout
         self._auto_reconnect = auto_reconnect
         self._client: Any = None
+        # 是否为 MAC EX 模式（请求首字节被改写）：与底层 Rust 客户端一致。
+        self._mac_ex_mode = True
 
     # ------------------------------------------------------------------ #
     # 连接管理
@@ -390,6 +399,11 @@ class MacExClient:
         if self._client is not None:
             return self._client.host
         return self._host
+
+    @property
+    def mac_ex_mode(self) -> bool:
+        """是否为 MAC EX 模式（请求首字节由 ``0x1C`` 改写为 ``0x01``）。"""
+        return self._mac_ex_mode
 
     @property
     def port(self) -> int:
@@ -448,10 +462,10 @@ class MacExClient:
         auto_reconnect: bool = True,
     ) -> MacExClient:
         """测量所有 MAC EX 服务器延迟，选最低延迟建立连接。自动保存最佳主机。"""
-        candidates = hosts or _core.get_mac_ex_hosts()
-        ranked = _core.ExTdxClient.ping_all(candidates, port, ping_timeout)
-        best = ranked[0][0] if ranked else candidates[0]
-        _core.save_best_mac_ex_host(best)
+        if hosts is None:
+            hosts = _core.get_mac_ex_hosts()
+        ranked = _core.ExTdxClient.ping_all(hosts, port, ping_timeout)
+        best = select_best_host(hosts, ranked, _core.save_best_mac_ex_host)
         return cls(best, port, timeout, auto_reconnect)
 
     @staticmethod
@@ -820,8 +834,7 @@ class AsyncExTdxClient(AsyncClientBase):
         if hosts is None:
             hosts = _core.get_ex_hosts()
         ranked = _core.PyAsyncExTdxClient.ping_all(hosts, port, ping_timeout)
-        best = ranked[0][0] if ranked else hosts[0]
-        _core.save_best_ex_host(best)
+        best = select_best_host(hosts, ranked, _core.save_best_ex_host)
         return cls(best, port, timeout, auto_reconnect)
 
     @staticmethod
@@ -841,6 +854,14 @@ class AsyncExTdxClient(AsyncClientBase):
     def host(self) -> str:
         """当前连接的主机地址。"""
         return self._inner.host
+
+    @property
+    def mac_ex_mode(self) -> bool:
+        """是否为 MAC EX 模式（请求首字节由 ``0x1C`` 改写为 ``0x01``）。
+
+        值直接取自底层 Rust 客户端，因此可以反映真实生效的模式位。
+        """
+        return bool(self._inner.mac_ex_mode)
 
     @property
     def port(self) -> int:
@@ -1038,10 +1059,10 @@ class AsyncMacExClient(AsyncClientBase):
         auto_reconnect: bool = True,
     ) -> "AsyncMacExClient":
         """测量所有 MAC EX 服务器延迟，选最低延迟建立连接。自动保存最佳主机。"""
-        candidates = hosts or _core.get_mac_ex_hosts()
-        ranked = _core.PyAsyncExTdxClient.ping_all(candidates, port, ping_timeout)
-        best = ranked[0][0] if ranked else candidates[0]
-        _core.save_best_mac_ex_host(best)
+        if hosts is None:
+            hosts = _core.get_mac_ex_hosts()
+        ranked = _core.PyAsyncExTdxClient.ping_all(hosts, port, ping_timeout)
+        best = select_best_host(hosts, ranked, _core.save_best_mac_ex_host)
         return cls(best, port, timeout, auto_reconnect)
 
     @staticmethod
@@ -1063,6 +1084,14 @@ class AsyncMacExClient(AsyncClientBase):
     def host(self) -> str:
         """当前连接的主机地址。"""
         return self._inner.host
+
+    @property
+    def mac_ex_mode(self) -> bool:
+        """是否为 MAC EX 模式（请求首字节由 ``0x1C`` 改写为 ``0x01``）。
+
+        值直接取自底层 Rust 客户端，因此可以反映真实生效的模式位。
+        """
+        return bool(self._inner.mac_ex_mode)
 
     @property
     def port(self) -> int:

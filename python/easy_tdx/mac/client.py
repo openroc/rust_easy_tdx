@@ -17,6 +17,7 @@ from typing import Any
 import pandas as pd
 
 from .. import _df
+from .._hosts import select_best_host
 from .._async import AsyncClientBase
 from .enums import (
     Adjust,
@@ -290,8 +291,7 @@ class MacClient:
         if timeout is None:
             timeout = core.get_timeout()
         ranked = core.MacClient.ping_all(list(hosts), port, ping_timeout)
-        best = ranked[0][0] if ranked else hosts[0]
-        core.save_best_host(best)
+        best = select_best_host(hosts, ranked, core.save_best_host)
         return cls(best, port, timeout, auto_reconnect, heartbeat_interval)
 
     @staticmethod
@@ -1240,8 +1240,7 @@ class AsyncMacClient(AsyncClientBase):
         if timeout is None:
             timeout = core.get_timeout()
         ranked = core.PyAsyncMacClient.ping_all(list(hosts), port, ping_timeout)
-        best = ranked[0][0] if ranked else hosts[0]
-        core.save_best_host(best)
+        best = select_best_host(hosts, ranked, core.save_best_host)
         return cls(best, port, timeout, auto_reconnect, heartbeat_interval)
 
     @staticmethod

@@ -9,6 +9,7 @@ from typing import Any
 import pandas as pd
 
 from . import _cache, _codec, _df, _fundflow, _rules
+from ._hosts import select_best_host
 from ._async import AsyncClientBase
 from .exceptions import TdxCommandError, TdxConnectionError, TdxDecodeError
 from .models import (
@@ -301,12 +302,15 @@ class TdxClient:
 
     @classmethod
     def from_best_host(cls, hosts: list[str] | None = None) -> "TdxClient":
-        """测速候选节点，连接延迟最低的一台并记录到配置文件。"""
+        """测速候选节点，连接延迟最低的一台并记录到配置文件。
+
+        全部节点都测不通时回退到第一个候选（与参考实现一致）；
+        候选列表为空才抛 :class:`~easy_tdx.exceptions.TdxConnectionError`。
+        """
+        if hosts is None:
+            hosts = _core.get_known_hosts()
         results = _core.ping_all(hosts, None, 5.0)
-        if not results:
-            raise TdxConnectionError("没有可用的行情节点")
-        best_host = results[0][0]
-        _core.save_best_host(best_host)
+        best_host = select_best_host(hosts, results, _core.save_best_host)
         return cls(host=best_host)
 
     @staticmethod
@@ -849,12 +853,15 @@ class AsyncTdxClient(AsyncClientBase):
 
     @classmethod
     def from_best_host(cls, hosts: list[str] | None = None) -> "AsyncTdxClient":
-        """测速候选节点，连接延迟最低的一台并记录到配置文件。"""
+        """测速候选节点，连接延迟最低的一台并记录到配置文件。
+
+        全部节点都测不通时回退到第一个候选（与参考实现一致）；
+        候选列表为空才抛 :class:`~easy_tdx.exceptions.TdxConnectionError`。
+        """
+        if hosts is None:
+            hosts = _core.get_known_hosts()
         results = _core.ping_all(hosts, None, 5.0)
-        if not results:
-            raise TdxConnectionError("没有可用的行情节点")
-        best_host = results[0][0]
-        _core.save_best_host(best_host)
+        best_host = select_best_host(hosts, results, _core.save_best_host)
         return cls(host=best_host)
 
     @staticmethod

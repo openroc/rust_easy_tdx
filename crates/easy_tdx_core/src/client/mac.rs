@@ -14,7 +14,7 @@ use crate::config::{get_mac_hosts, get_timeout, save_best_host};
 use crate::error::{Result, TdxError};
 use crate::transport::sync::{ping_all, TdxConnection, DEFAULT_HEARTBEAT_INTERVAL};
 
-use super::{probe_timeout, RETRY_DELAYS};
+use super::{probe_timeout, select_best_host, RETRY_DELAYS};
 
 /// MAC 协议端口。
 pub const MAC_PORT: u16 = 7709;
@@ -136,12 +136,10 @@ impl MacClient {
         let hosts = hosts.unwrap_or_else(get_mac_hosts);
         let timeout = get_timeout();
         let results = ping_all(&hosts, MAC_PORT, timeout);
-        let Some((host, _)) = results.first() else {
-            return Err(TdxError::Connection("没有可用的 MAC 节点".to_string()));
-        };
+        let host = select_best_host(&hosts, &results)?;
         // 保存失败必须让调用方知道（参考实现同样会抛错），不能只打印警告。
-        save_best_host(host).map_err(TdxError::Io)?;
-        Self::new(host, MAC_PORT, timeout)
+        save_best_host(&host).map_err(TdxError::Io)?;
+        Self::new(&host, MAC_PORT, timeout)
     }
 
     pub fn host(&self) -> &str {

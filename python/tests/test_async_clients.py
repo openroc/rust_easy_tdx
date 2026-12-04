@@ -186,6 +186,29 @@ class TestAsyncApiSurface(unittest.TestCase):
                 self.assertIsInstance(client._inner, core_cls)
 
 
+class TestMacExMode(unittest.TestCase):
+    """MAC EX 模式位必须可见（两个异步类共用同一个 Rust 类型，靠它区分）。"""
+
+    def test_sync_clients_report_mode(self):
+        self.assertFalse(ExTdxClient(host="127.0.0.1").mac_ex_mode)
+        self.assertTrue(MacExClient(host="127.0.0.1").mac_ex_mode)
+
+    def test_async_clients_report_mode(self):
+        """异步版的模式位取自底层 Rust 客户端（传反了这里就会失败）。"""
+        self.assertFalse(AsyncExTdxClient(host="127.0.0.1").mac_ex_mode)
+        self.assertTrue(AsyncMacExClient(host="127.0.0.1").mac_ex_mode)
+
+    def test_mode_matches_between_sync_and_async(self):
+        self.assertEqual(
+            ExTdxClient(host="127.0.0.1").mac_ex_mode,
+            AsyncExTdxClient(host="127.0.0.1").mac_ex_mode,
+        )
+        self.assertEqual(
+            MacExClient(host="127.0.0.1").mac_ex_mode,
+            AsyncMacExClient(host="127.0.0.1").mac_ex_mode,
+        )
+
+
 class TestAsyncClientAgainstMockServer(unittest.TestCase):
     """异步客户端的实盘链路（本地 mock 服务器）。"""
 

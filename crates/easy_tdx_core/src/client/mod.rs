@@ -13,6 +13,24 @@ use crate::transport::sync::{ping_all, TdxConnection, DEFAULT_HEARTBEAT_INTERVAL
 /// 断线重连的指数退避序列（秒）；与原 Python 实现一致。
 pub const RETRY_DELAYS: [f64; 4] = [0.1, 0.5, 1.0, 2.0];
 
+/// 从测速结果中挑选一台主机，并返回选中的主机地址。
+///
+/// 策略与 Python 层 `easy_tdx._hosts.select_best_host` 保持一致：
+///
+/// * 候选列表为空 → 报错；
+/// * 测速全部失败 → 回退到第一个候选（与参考实现一致，真正的连接失败
+///   会在随后建连时暴露）；
+/// * 测速成功 → 选延迟最低的那台。
+pub(crate) fn select_best_host(hosts: &[String], results: &[(String, f64)]) -> Result<String> {
+    if let Some((host, _)) = results.first() {
+        return Ok(host.clone());
+    }
+    hosts
+        .first()
+        .cloned()
+        .ok_or_else(|| TdxError::Connection("没有候选节点".to_string()))
+}
+
 /// 候选节点探测的超时上限（秒）。
 ///
 /// 探测只是「筛选可用节点」，不应该按业务超时（默认 15 秒）等候每一个
@@ -141,13 +159,11 @@ impl TdxClient {
         let port = get_port();
         let timeout = get_timeout();
         let results = ping_all(&hosts, port, timeout);
-        let Some((host, _)) = results.first() else {
-            return Err(TdxError::Connection("没有可用的行情节点".to_string()));
-        };
+        let host = select_best_host(&hosts, &results)?;
         // 保存失败必须让调用方知道（参考实现同样会抛错），不能只打印警告后
         // 继续返回：否则用户以为主机已经记住，下次仍然连到旧节点。
-        save_best_host(host).map_err(TdxError::Io)?;
-        Self::new(host, port, timeout)
+        save_best_host(&host).map_err(TdxError::Io)?;
+        Self::new(&host, port, timeout)
     }
 
     pub fn host(&self) -> &str {
@@ -425,5 +441,25 @@ mod tests {
     fn retry_error_without_last_failure_keeps_first() {
         let combined = combine_retry_error(TdxError::Connection("读超时".into()), None);
         assert!(matches!(&combined, TdxError::Connection(msg) if msg == "读超时"));
+    }
+
+    #[test]
+    fn select_best_host_picks_fastest() {
+        let hosts = vec!["a".to_string(), "b".to_string()];
+        let results = vec![("b".to_string(), 0.1), ("a".to_string(), 0.2)];
+        assert_eq!(select_best_host(&hosts, &results).unwrap(), "b");
+    }
+
+    #[test]
+    fn select_best_host_falls_back_to_first_candidate() {
+        // 测速全失败时回退到第一个候选（与参考实现一致）。
+        let hosts = vec!["a".to_string(), "b".to_string()];
+        assert_eq!(select_best_host(&hosts, &[]).unwrap(), "a");
+    }
+
+    #[test]
+    fn select_best_host_without_candidates_fails() {
+        let err = select_best_host(&[], &[]).unwrap_err();
+        assert!(matches!(&err, TdxError::Connection(msg) if msg == "没有候选节点"));
     }
 }

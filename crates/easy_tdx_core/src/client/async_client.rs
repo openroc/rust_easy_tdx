@@ -22,7 +22,7 @@ use crate::transport::async_ex::{
 };
 use crate::transport::sync::DEFAULT_HEARTBEAT_INTERVAL;
 
-use super::{combine_retry_error, probe_timeout, RETRY_DELAYS};
+use super::{combine_retry_error, probe_timeout, select_best_host, RETRY_DELAYS};
 
 /// MAC 协议端口。
 pub const MAC_PORT: u16 = 7709;
@@ -188,23 +188,19 @@ impl AsyncTdxClient {
     pub async fn from_best_host(hosts: Option<Vec<String>>) -> Result<Self> {
         let hosts = hosts.unwrap_or_else(get_known_hosts);
         let results = ping_all(&hosts, crate::config::get_port(), get_timeout()).await;
-        let Some((host, _)) = results.first() else {
-            return Err(TdxError::Connection("没有可用的行情节点".to_string()));
-        };
+        let host = select_best_host(&hosts, &results)?;
         // 保存失败必须让调用方知道（参考实现同样会抛错）。
-        save_best_host(host).map_err(TdxError::Io)?;
-        Self::new(host, crate::config::get_port(), get_timeout()).await
+        save_best_host(&host).map_err(TdxError::Io)?;
+        Self::new(&host, crate::config::get_port(), get_timeout()).await
     }
 
     /// 测速所有候选 MAC 节点，选取延迟最低者连接，并写入配置文件。
     pub async fn from_best_mac_host(hosts: Option<Vec<String>>) -> Result<Self> {
         let hosts = hosts.unwrap_or_else(get_mac_hosts);
         let results = ping_all(&hosts, MAC_PORT, get_timeout()).await;
-        let Some((host, _)) = results.first() else {
-            return Err(TdxError::Connection("没有可用的 MAC 行情节点".to_string()));
-        };
-        save_best_host(host).map_err(TdxError::Io)?;
-        Self::new_mac(host, MAC_PORT, get_timeout()).await
+        let host = select_best_host(&hosts, &results)?;
+        save_best_host(&host).map_err(TdxError::Io)?;
+        Self::new_mac(&host, MAC_PORT, get_timeout()).await
     }
 
     pub fn host(&self) -> &str {
@@ -554,22 +550,18 @@ impl AsyncExClient {
     pub async fn from_best_host(hosts: Option<Vec<String>>) -> Result<Self> {
         let hosts = hosts.unwrap_or_else(get_ex_hosts);
         let results = ping_ex_all(Some(&hosts), DEFAULT_EX_PORT, DEFAULT_EX_TIMEOUT).await;
-        let Some((host, _)) = results.first() else {
-            return Err(TdxError::Connection("没有可用的扩展行情节点".to_string()));
-        };
-        save_best_ex_host(host).map_err(TdxError::Io)?;
-        Self::new(host, DEFAULT_EX_PORT, get_timeout()).await
+        let host = select_best_host(&hosts, &results)?;
+        save_best_ex_host(&host).map_err(TdxError::Io)?;
+        Self::new(&host, DEFAULT_EX_PORT, get_timeout()).await
     }
 
     /// 测速所有候选 MAC EX 节点，选取延迟最低者连接，并写入配置文件。
     pub async fn from_best_mac_host(hosts: Option<Vec<String>>) -> Result<Self> {
         let hosts = hosts.unwrap_or_else(get_mac_ex_hosts);
         let results = ping_ex_all(Some(&hosts), DEFAULT_EX_PORT, DEFAULT_EX_TIMEOUT).await;
-        let Some((host, _)) = results.first() else {
-            return Err(TdxError::Connection("没有可用的 MAC EX 节点".to_string()));
-        };
-        save_best_mac_ex_host(host).map_err(TdxError::Io)?;
-        Self::new_mac(host, DEFAULT_EX_PORT, get_timeout()).await
+        let host = select_best_host(&hosts, &results)?;
+        save_best_mac_ex_host(&host).map_err(TdxError::Io)?;
+        Self::new_mac(&host, DEFAULT_EX_PORT, get_timeout()).await
     }
 
     pub fn host(&self) -> &str {

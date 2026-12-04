@@ -491,7 +491,8 @@ is a deliberate deviation (see the table below).
 | 异步客户端的心跳报文 | 发业务命令（`get_security_count` 等），失败即触发重连 | 发 setup 保活包（与本项目同步内核一致），失败只标记连接损坏 | 与本项目同步内核保持一致；心跳不占用业务响应解析路径 |
 | 异步 ex / mac-ex 客户端的心跳 | 有（`heartbeat_interval`，默认 60 秒） | 无（与本项目同步 ex 客户端一致） | 长时间空闲后连接可能被服务端断开；`auto_reconnect` 会在下一条命令时自动重连 |
 | 异步客户端的 `ensure_connected` / `disconnect` / `is_connected` | 仅 `AsyncMacClient` 有 `ensure_connected` / `disconnect`；全库无 `is_connected` | 四个异步客户端统一由 `AsyncClientBase` 提供（都是协程） | 统一生命周期接口 |
-| 异步 `from_best_host` 的参数 | 支持 `port` / `timeout` / `ping_timeout` / `auto_reconnect` / `heartbeat_interval` | 与本项目同步版一致（仅 `hosts`） | 同步与异步接口保持一致；节点测速失败时抛 `TdxConnectionError` |
+| 异步 `from_best_host` 的参数 | 支持 `port` / `timeout` / `ping_timeout` / `auto_reconnect` / `heartbeat_interval` | 与本项目同步版一致（仅 `hosts`） | 同步与异步接口保持一致 |
+| `from_best_host` 全部测速失败 | 回退到第一个候选（`hosts[0]`） | 回退到第一个候选（`hosts[0]`） | 与参考实现一致；候选列表为空才抛 `TdxConnectionError` |
 
 ### Python usage
 
