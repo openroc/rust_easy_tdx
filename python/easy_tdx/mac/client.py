@@ -378,10 +378,11 @@ class MacClient:
             fields = PresetField.BASIC + PresetField.VOLUME
         all_quotes: list[MacQuoteField] = []
         fetched = 0
-        page_size = min(count, _BOARD_MEMBERS_PAGE_SIZE)
         offset = start
 
         while fetched < count:
+            # 每页按剩余数量重新计算，避免最后一页超出 count。
+            page_size = min(count - fetched, _BOARD_MEMBERS_PAGE_SIZE)
             rows = self._inner.board_members_quotes(
                 int(category),
                 int(sort_type),

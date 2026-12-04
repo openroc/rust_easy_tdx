@@ -12,7 +12,7 @@ use std::time::Duration;
 use crate::commands::base::Command;
 use crate::config::{get_mac_hosts, get_timeout};
 use crate::error::{Result, TdxError};
-use crate::transport::sync::{ping_all, TdxConnection};
+use crate::transport::sync::{ping_all, TdxConnection, DEFAULT_HEARTBEAT_INTERVAL};
 
 use super::RETRY_DELAYS;
 
@@ -50,41 +50,43 @@ impl MacClient {
         } else {
             Vec::new()
         };
+        let mut client = Self {
+            host: host.to_string(),
+            port,
+            timeout,
+            conn: None,
+            auto_reconnect: true,
+            heartbeat_interval: DEFAULT_HEARTBEAT_INTERVAL,
+            known_hosts: known_hosts.clone(),
+            failover,
+        };
         match TdxConnection::connect(host, port, timeout) {
-            Ok(conn) => Ok(Self {
-                host: host.to_string(),
-                port,
-                timeout,
-                conn: Some(conn),
-                auto_reconnect: true,
-                heartbeat_interval: 0.0,
-                known_hosts,
-                failover,
-            }),
+            Ok(conn) => {
+                client.conn = Some(conn);
+            }
             Err(err) => {
                 if !failover {
                     return Err(err);
                 }
+                let mut connected = false;
                 for candidate in &known_hosts {
                     if candidate == host {
                         continue;
                     }
                     if let Ok(conn) = TdxConnection::connect(candidate, port, timeout) {
-                        return Ok(Self {
-                            host: candidate.clone(),
-                            port,
-                            timeout,
-                            conn: Some(conn),
-                            auto_reconnect: true,
-                            heartbeat_interval: 0.0,
-                            known_hosts,
-                            failover,
-                        });
+                        client.host = candidate.clone();
+                        client.conn = Some(conn);
+                        connected = true;
+                        break;
                     }
                 }
-                Err(err)
+                if !connected {
+                    return Err(err);
+                }
             }
         }
+        client.start_heartbeat();
+        Ok(client)
     }
 
     /// 用默认配置连接（`config::get_mac_hosts()` 首个节点 / 端口 7709 / 默认超时）。
@@ -166,9 +168,7 @@ impl MacClient {
     pub fn connect(&mut self) -> Result<()> {
         self.close();
         let mut conn = TdxConnection::connect(&self.host, self.port, self.timeout)?;
-        if self.heartbeat_interval > 0.0 {
-            conn.start_heartbeat(self.heartbeat_interval);
-        }
+        conn.start_heartbeat(self.heartbeat_interval);
         self.conn = Some(conn);
         Ok(())
     }
@@ -189,12 +189,16 @@ impl MacClient {
     }
 
     /// 启动心跳线程。
+    ///
+    /// `heartbeat_interval` 非有限值或 <= 0 时视为「关闭心跳」，并停止已在运行的
+    /// 心跳线程（参考实现里 `interval > 0` 对 NaN 为 False，即 NaN 表示关闭）。
     pub fn start_heartbeat(&mut self) {
-        if self.heartbeat_interval <= 0.0 {
-            return;
-        }
         if let Some(conn) = self.conn.as_mut() {
-            conn.start_heartbeat(self.heartbeat_interval);
+            if self.heartbeat_interval.is_finite() && self.heartbeat_interval > 0.0 {
+                conn.start_heartbeat(self.heartbeat_interval);
+            } else {
+                conn.stop_heartbeat();
+            }
         }
     }
 

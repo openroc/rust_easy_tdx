@@ -5,15 +5,18 @@
 
 use std::io::{Read, Write};
 use std::net::{TcpStream, ToSocketAddrs};
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 use std::thread;
-use std::time::{Duration, Instant};
+use std::time::Instant;
 
 use crate::codec::frame::{decompress_body, parse_header, HEADER_SIZE};
 use crate::commands::base::Command;
 use crate::commands::ex::instrument_count::GetExInstrumentCountCmd;
 use crate::config::{get_best_ex_host, get_ex_hosts};
 use crate::error::{Result, TdxError};
+
+use super::timeout_duration;
 
 /// 扩展行情默认端口。
 pub const DEFAULT_EX_PORT: u16 = 7727;
@@ -35,6 +38,8 @@ pub struct ExConnection {
     port: u16,
     timeout: f64,
     mac_ex_mode: bool,
+    /// 连接是否已损坏（发生 IO 错误）。
+    broken: Arc<AtomicBool>,
 }
 
 impl ExConnection {
@@ -49,15 +54,16 @@ impl ExConnection {
     }
 
     fn build(host: &str, port: u16, timeout: f64, mac_ex_mode: bool) -> Result<Self> {
+        let timeout_duration = timeout_duration(timeout)?;
         let addr = (host, port)
             .to_socket_addrs()
             .map_err(|e| TdxError::Connection(format!("无法解析主机 {host}:{port}: {e}")))?
             .next()
             .ok_or_else(|| TdxError::Connection(format!("无法解析主机 {host}:{port}")))?;
-        let stream = TcpStream::connect_timeout(&addr, Duration::from_secs_f64(timeout))
+        let stream = TcpStream::connect_timeout(&addr, timeout_duration)
             .map_err(|e| TdxError::Connection(format!("无法连接 {host}:{port}: {e}")))?;
-        stream.set_read_timeout(Some(Duration::from_secs_f64(timeout)))?;
-        stream.set_write_timeout(Some(Duration::from_secs_f64(timeout)))?;
+        stream.set_read_timeout(Some(timeout_duration))?;
+        stream.set_write_timeout(Some(timeout_duration))?;
         stream.set_nodelay(true).ok();
 
         Ok(Self {
@@ -66,6 +72,7 @@ impl ExConnection {
             port,
             timeout,
             mac_ex_mode,
+            broken: Arc::new(AtomicBool::new(false)),
         })
     }
 
@@ -91,9 +98,20 @@ impl ExConnection {
         self.mac_ex_mode
     }
 
-    /// 连接是否仍然可用。
+    /// 连接是否仍然可用（发生过 IO 错误后返回 false）。
     pub fn is_connected(&self) -> bool {
-        self.stream.is_some()
+        self.stream.is_some() && !self.broken.load(Ordering::Relaxed)
+    }
+
+    /// 标记连接已损坏。
+    fn mark_broken(&self) {
+        self.broken.store(true, Ordering::Relaxed);
+    }
+
+    /// 把 socket IO 错误转换为连接类错误，并标记连接已损坏。
+    fn io_error(&self, e: std::io::Error) -> TdxError {
+        self.mark_broken();
+        io_to_connection(e)
     }
 
     fn stream(&self) -> Result<&Arc<Mutex<TcpStream>>> {
@@ -112,22 +130,25 @@ impl ExConnection {
             .stream()?
             .lock()
             .map_err(|_| TdxError::Connection("连接锁已损坏".to_string()))?;
-        stream.write_all(&request).map_err(io_to_connection)?;
-        stream.flush().map_err(io_to_connection)?;
+        stream.write_all(&request).map_err(|e| self.io_error(e))?;
+        stream.flush().map_err(|e| self.io_error(e))?;
 
         let mut header_buf = [0u8; HEADER_SIZE];
         stream
             .read_exact(&mut header_buf)
-            .map_err(io_to_connection)?;
+            .map_err(|e| self.io_error(e))?;
         let header = parse_header(&header_buf)?;
         let mut raw_body = vec![0u8; header.zipsize as usize];
-        stream.read_exact(&mut raw_body).map_err(io_to_connection)?;
+        stream
+            .read_exact(&mut raw_body)
+            .map_err(|e| self.io_error(e))?;
         let body = decompress_body(header, &raw_body)?;
         cmd.parse_response(&body)
     }
 
     /// 关闭连接。
     pub fn close(&mut self) {
+        self.mark_broken();
         // 释放最后一个 Arc 引用即关闭 socket。
         self.stream = None;
     }
@@ -141,14 +162,11 @@ fn io_to_connection(e: std::io::Error) -> TdxError {
 /// 测量连接到扩展行情服务器并完成一次查询所需的时间（秒）；失败返回 `None`。
 pub fn ping_ex_host(host: &str, port: u16, timeout: f64) -> Option<f64> {
     let started = Instant::now();
+    let timeout_duration = timeout_duration(timeout).ok()?;
     let addr = (host, port).to_socket_addrs().ok()?.next()?;
-    let mut stream = TcpStream::connect_timeout(&addr, Duration::from_secs_f64(timeout)).ok()?;
-    stream
-        .set_read_timeout(Some(Duration::from_secs_f64(timeout)))
-        .ok()?;
-    stream
-        .set_write_timeout(Some(Duration::from_secs_f64(timeout)))
-        .ok()?;
+    let mut stream = TcpStream::connect_timeout(&addr, timeout_duration).ok()?;
+    stream.set_read_timeout(Some(timeout_duration)).ok()?;
+    stream.set_write_timeout(Some(timeout_duration)).ok()?;
 
     let request = GetExInstrumentCountCmd.build_request();
     stream.write_all(&request).ok()?;

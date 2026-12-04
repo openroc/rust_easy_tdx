@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import io
+import logging
 import re
 import zipfile
 from typing import Any
@@ -8,7 +9,7 @@ from typing import Any
 import pandas as pd
 
 from . import _cache, _codec, _df, _fundflow, _rules
-from .exceptions import TdxConnectionError
+from .exceptions import TdxCommandError, TdxConnectionError, TdxDecodeError
 from .models import (
     CompanyInfoCategory,
     FinanceInfo,
@@ -25,6 +26,16 @@ try:
     from . import _core
 except ImportError:  # pragma: no cover - allows pure-python usage in dev
     _core = None
+
+
+_logger = logging.getLogger(__name__)
+
+#: 历史资金流「日 K + 逐笔重算」回退路径最多处理的天数。
+#:
+#: 回退路径每个交易日都要分页拉取历史逐笔成交，请求量与天数成正比
+#: （800 天 × 最多 12 页 ≈ 1 万次请求）。这里设上限，避免一次调用打出
+#: 数千次请求；需要更多天数时可调整该常量。
+_FUND_FLOW_FALLBACK_MAX_DAYS = 250
 
 
 def _require_core() -> Any:
@@ -299,7 +310,7 @@ class TdxClient:
         port: int | None = None,
         timeout: float | None = None,
         auto_reconnect: bool = True,
-        heartbeat_interval: float = 0.0,
+        heartbeat_interval: float = 15.0,
         strict_host: bool = False,
     ):
         """初始化客户端。
@@ -309,7 +320,7 @@ class TdxClient:
             port: 端口，默认 7709。
             timeout: 超时秒数，默认 15。
             auto_reconnect: 断线是否自动重连。
-            heartbeat_interval: 心跳间隔秒数，0 表示关闭。
+            heartbeat_interval: 心跳间隔秒数，0 表示关闭（默认 15，与参考实现一致）。
             strict_host: 只使用指定主机，不做故障转移（计算节点用）。
         """
         self._inner = _require_core().PyTdxClient(
@@ -412,13 +423,19 @@ class TdxClient:
             industry_map = {}
 
         all_stocks: list[dict[str, Any]] = []
+        failed_pages = 0
         for market in (_rules.SH, _rules.SZ):
             count = self.get_security_count(market)
             limit = _max_start(count)
             for start in range(0, limit, 1000):
                 try:
                     stocks = self._inner.get_security_list(market, start)
-                except Exception:
+                except Exception as exc:
+                    # 单页失败会得到不完整的列表，不能写入缓存（否则会缓存一天）。
+                    failed_pages += 1
+                    _logger.warning(
+                        "获取证券列表失败: market=%s start=%s (%s)", market, start, exc
+                    )
                     continue
                 for stock in stocks:
                     is_a_share = (market == _rules.SH and stock["code"].startswith(("60", "68"))) or (
@@ -431,8 +448,14 @@ class TdxClient:
                             ]
                         all_stocks.append(stock)
 
-        if pages == "all":
+        if pages == "all" and failed_pages == 0 and all_stocks:
             _cache.save_security_list_cache(all_stocks)
+        elif pages == "all" and failed_pages:
+            _logger.warning(
+                "证券列表不完整（失败 %s 页，共 %s 条），不写入缓存",
+                failed_pages,
+                len(all_stocks),
+            )
 
         return _df.security_list_df(all_stocks)
 
@@ -764,10 +787,19 @@ class TdxClient:
 
         优先走 Category 22 直连接口；若服务器返回空列表，则自动回退为
         "日 K 线取日期 + 历史逐笔成交重算资金流"的兼容实现。
+
+        注意：
+            连接类错误不会被静默吞掉（否则会退化成大量逐笔请求）；
+            回退路径最多处理 ``_FUND_FLOW_FALLBACK_MAX_DAYS`` 天，
+            超出部分会被截断并记录 warning。
         """
         try:
             direct = self._inner.get_history_fund_flow(market, code, start, count)
-        except Exception:
+        except TdxConnectionError:
+            # 连接失败应直接抛出，否则会退化成逐日拉取逐笔的请求风暴。
+            raise
+        except (TdxDecodeError, TdxCommandError):
+            # 服务器应答了但无法解析：允许回退到兼容实现。
             direct = []
         if direct:
             return _df.fund_flow_df(direct)
@@ -775,6 +807,13 @@ class TdxClient:
         bars = self._inner.get_security_bars(
             market, code, _df.KLINE_CATEGORY_DAY, start, count
         )
+        if len(bars) > _FUND_FLOW_FALLBACK_MAX_DAYS:
+            _logger.warning(
+                "历史资金流回退路径最多处理 %s 个交易日（实际 %s），已截断",
+                _FUND_FLOW_FALLBACK_MAX_DAYS,
+                len(bars),
+            )
+            bars = bars[:_FUND_FLOW_FALLBACK_MAX_DAYS]
         results: list[dict[str, Any]] = []
         for bar in bars:
             date = bar["year"] * 10000 + bar["month"] * 100 + bar["day"]

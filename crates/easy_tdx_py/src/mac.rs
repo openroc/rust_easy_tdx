@@ -486,7 +486,7 @@ impl MacClient {
 #[pymethods]
 impl MacClient {
     #[new]
-    #[pyo3(signature = (host=None, port=None, timeout=None, auto_reconnect=true, heartbeat_interval=0.0, strict_host=false))]
+    #[pyo3(signature = (host=None, port=None, timeout=None, auto_reconnect=true, heartbeat_interval=15.0, strict_host=false))]
     fn new(
         host: Option<String>,
         port: Option<u16>,

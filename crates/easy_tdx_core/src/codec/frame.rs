@@ -59,7 +59,11 @@ pub fn decompress_body(header: FrameHeader, raw_body: &[u8]) -> Result<Vec<u8>> 
     let body = if header.zipsize == header.unzipsize {
         raw_body.to_vec()
     } else {
-        let mut decoder = ZlibDecoder::new(raw_body);
+        // 限制解压输出上限：unzipsize 是 u16（<= 64 KiB），但 zlib 的压缩比可达
+        // 1000:1，若不限制则一个畸形响应就能把内存打满（解压炸弹）。
+        // 多读 1 字节用于检测「实际解压长度超过声明值」的情况。
+        let limit = header.unzipsize as u64 + 1;
+        let mut decoder = ZlibDecoder::new(raw_body).take(limit);
         let mut out = Vec::with_capacity(header.unzipsize as usize);
         decoder
             .read_to_end(&mut out)
@@ -96,5 +100,27 @@ mod tests {
     #[test]
     fn reject_short_header() {
         assert!(parse_header(&[0u8; 15]).is_err());
+    }
+
+    #[test]
+    fn oversized_decompression_is_rejected() {
+        use flate2::write::ZlibEncoder;
+        use flate2::Compression;
+        use std::io::Write;
+
+        // 构造一个「声明 16 字节、实际可解压出 4096 字节」的响应（解压炸弹）。
+        let mut encoder = ZlibEncoder::new(Vec::new(), Compression::default());
+        encoder.write_all(&[7u8; 4096]).unwrap();
+        let compressed = encoder.finish().unwrap();
+
+        let header = FrameHeader {
+            magic: 7654321,
+            seq_id: 0,
+            method: 0,
+            zipsize: compressed.len() as u16,
+            unzipsize: 16,
+        };
+        let err = decompress_body(header, &compressed).unwrap_err();
+        assert!(matches!(err, TdxError::Decode(_)), "got {err:?}");
     }
 }

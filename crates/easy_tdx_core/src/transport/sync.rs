@@ -11,9 +11,13 @@ use crate::commands::setup::{SETUP_CMD3, SETUP_COMMANDS};
 use crate::config::{get_best_host, get_port, get_timeout};
 use crate::error::{Result, TdxError};
 
+use super::timeout_duration;
+
 /// 心跳默认间隔（秒）。
 pub const DEFAULT_HEARTBEAT_INTERVAL: f64 = 15.0;
-/// 连续心跳失败多少次后放弃连接。
+/// 连续心跳达到该次数后主动断开连接，交由上层重连。
+///
+/// 与 Python 参考实现一致：`_MAX_CONSECUTIVE_HEARTBEATS = 20`，在连续发送 20 次保活包后关闭 socket，让下一次命令走「断线重连」路径。
 const MAX_CONSECUTIVE_HEARTBEATS: u32 = 20;
 
 /// 同步 TCP 连接。
@@ -27,6 +31,11 @@ pub struct TdxConnection {
     timeout: f64,
     /// 最近一次命令执行时间（毫秒，自进程启动），心跳据此判断连接是否空闲。
     last_active: Arc<AtomicU64>,
+    /// 连接是否已损坏（发生 IO 错误 / 心跳失败）。
+    ///
+    /// 一旦置位，`is_connected()` 立即返回 false，上层会重建连接；这与 Python
+    /// 参考实现在心跳失败时 `sock.close()` + `self._sock = None` 的行为一致。
+    broken: Arc<AtomicBool>,
     heartbeat_stop: Option<Arc<AtomicBool>>,
     heartbeat_thread: Option<JoinHandle<()>>,
 }
@@ -34,15 +43,16 @@ pub struct TdxConnection {
 impl TdxConnection {
     /// 连接服务器并完成握手（发送 setup 命令）。
     pub fn connect(host: &str, port: u16, timeout: f64) -> Result<Self> {
+        let timeout_duration = timeout_duration(timeout)?;
         let addr = (host, port)
             .to_socket_addrs()
             .map_err(|e| TdxError::Connection(format!("无法解析主机 {host}:{port}: {e}")))?
             .next()
             .ok_or_else(|| TdxError::Connection(format!("无法解析主机 {host}:{port}")))?;
-        let stream = TcpStream::connect_timeout(&addr, Duration::from_secs_f64(timeout))
+        let stream = TcpStream::connect_timeout(&addr, timeout_duration)
             .map_err(|e| TdxError::Connection(format!("无法连接 {host}:{port}: {e}")))?;
-        stream.set_read_timeout(Some(Duration::from_secs_f64(timeout)))?;
-        stream.set_write_timeout(Some(Duration::from_secs_f64(timeout)))?;
+        stream.set_read_timeout(Some(timeout_duration))?;
+        stream.set_write_timeout(Some(timeout_duration))?;
         stream.set_nodelay(true).ok();
 
         let conn = Self {
@@ -51,6 +61,7 @@ impl TdxConnection {
             port,
             timeout,
             last_active: Arc::new(AtomicU64::new(now_millis())),
+            broken: Arc::new(AtomicBool::new(false)),
             heartbeat_stop: None,
             heartbeat_thread: None,
         };
@@ -76,8 +87,15 @@ impl TdxConnection {
     }
 
     /// 连接是否仍然可用。
+    ///
+    /// 发生过 IO 错误或心跳失败后返回 false（连接已损坏，需要重建）。
     pub fn is_connected(&self) -> bool {
-        self.stream.is_some()
+        self.stream.is_some() && !self.broken.load(Ordering::Relaxed)
+    }
+
+    /// 标记连接已损坏（后续 `is_connected()` 返回 false）。
+    fn mark_broken(&self) {
+        self.broken.store(true, Ordering::Relaxed);
     }
 
     fn stream(&self) -> Result<&Arc<Mutex<TcpStream>>> {
@@ -91,13 +109,27 @@ impl TdxConnection {
         for cmd in SETUP_COMMANDS {
             self.write_all(cmd)?;
             // 部分服务器对握手不返回内容，读取失败时忽略。
-            let _ = self.read_frame();
+            let _ = self.try_read_frame();
         }
         if crate::config::use_setup_cmd3() {
             self.write_all(SETUP_CMD3)?;
-            let _ = self.read_frame();
+            let _ = self.try_read_frame();
         }
         Ok(())
+    }
+
+    /// 读取一帧响应；发生 IO 错误时返回 `None` 且**不**把连接标记为损坏。
+    ///
+    /// 握手阶段专用：部分服务器对 setup 命令根本不返回内容，读超时属于正常现象，
+    /// 不能因此判定连接已损坏（否则每次命令都会触发重连）。
+    fn try_read_frame(&self) -> Option<Vec<u8>> {
+        let mut stream = self.stream().ok()?.lock().ok()?;
+        let mut header_buf = [0u8; HEADER_SIZE];
+        stream.read_exact(&mut header_buf).ok()?;
+        let header = parse_header(&header_buf).ok()?;
+        let mut raw_body = vec![0u8; header.zipsize as usize];
+        stream.read_exact(&mut raw_body).ok()?;
+        decompress_body(header, &raw_body).ok()
     }
 
     fn write_all(&self, data: &[u8]) -> Result<()> {
@@ -105,25 +137,9 @@ impl TdxConnection {
             .stream()?
             .lock()
             .map_err(|_| TdxError::Connection("连接锁已损坏".to_string()))?;
-        stream.write_all(data).map_err(io_to_connection)?;
-        stream.flush().map_err(io_to_connection)?;
+        stream.write_all(data).map_err(|e| self.io_error(e))?;
+        stream.flush().map_err(|e| self.io_error(e))?;
         Ok(())
-    }
-
-    /// 读取一帧响应并解压。
-    fn read_frame(&self) -> Result<Vec<u8>> {
-        let mut stream = self
-            .stream()?
-            .lock()
-            .map_err(|_| TdxError::Connection("连接锁已损坏".to_string()))?;
-        let mut header_buf = [0u8; HEADER_SIZE];
-        stream
-            .read_exact(&mut header_buf)
-            .map_err(io_to_connection)?;
-        let header = parse_header(&header_buf)?;
-        let mut raw_body = vec![0u8; header.zipsize as usize];
-        stream.read_exact(&mut raw_body).map_err(io_to_connection)?;
-        decompress_body(header, &raw_body)
     }
 
     /// 执行一条命令：发送请求，读取响应并解析。
@@ -134,30 +150,39 @@ impl TdxConnection {
             .stream()?
             .lock()
             .map_err(|_| TdxError::Connection("连接锁已损坏".to_string()))?;
-        stream.write_all(&request).map_err(io_to_connection)?;
-        stream.flush().map_err(io_to_connection)?;
+        stream.write_all(&request).map_err(|e| self.io_error(e))?;
+        stream.flush().map_err(|e| self.io_error(e))?;
 
         let mut header_buf = [0u8; HEADER_SIZE];
         stream
             .read_exact(&mut header_buf)
-            .map_err(io_to_connection)?;
+            .map_err(|e| self.io_error(e))?;
         let header = parse_header(&header_buf)?;
         let mut raw_body = vec![0u8; header.zipsize as usize];
-        stream.read_exact(&mut raw_body).map_err(io_to_connection)?;
+        stream
+            .read_exact(&mut raw_body)
+            .map_err(|e| self.io_error(e))?;
         let body = decompress_body(header, &raw_body)?;
         cmd.parse_response(&body)
+    }
+
+    /// 把 socket IO 错误转换为连接类错误，并标记连接已损坏。
+    fn io_error(&self, e: std::io::Error) -> TdxError {
+        self.mark_broken();
+        io_to_connection(e)
     }
 
     /// 关闭连接（并停止心跳线程）。
     pub fn close(&mut self) {
         self.stop_heartbeat();
+        self.mark_broken();
         // 释放最后一个 Arc 引用即关闭 socket。
         self.stream = None;
     }
 
     /// 启动心跳线程：定期发送 setup 包保活（空闲时才会发）。
     pub fn start_heartbeat(&mut self, interval: f64) {
-        if interval <= 0.0 {
+        if !interval.is_finite() || interval <= 0.0 {
             return;
         }
         self.stop_heartbeat();
@@ -168,7 +193,11 @@ impl TdxConnection {
         let stop = Arc::new(AtomicBool::new(false));
         let stop_flag = Arc::clone(&stop);
         let last_active = Arc::clone(&self.last_active);
-        let interval = Duration::from_secs_f64(interval);
+        let broken = Arc::clone(&self.broken);
+        let interval = match timeout_duration(interval) {
+            Ok(d) => d,
+            Err(_) => return,
+        };
         let idle_ms = interval.as_millis() as u64;
 
         let handle = thread::spawn(move || {
@@ -183,27 +212,37 @@ impl TdxConnection {
                     continue;
                 }
                 let Ok(mut guard) = stream.lock() else {
+                    broken.store(true, Ordering::Relaxed);
                     return;
                 };
                 if guard.write_all(SETUP_COMMANDS[0]).is_err() {
+                    broken.store(true, Ordering::Relaxed);
                     break;
                 }
                 let mut header_buf = [0u8; HEADER_SIZE];
                 if guard.read_exact(&mut header_buf).is_err() {
+                    broken.store(true, Ordering::Relaxed);
                     break;
                 }
                 let header = match parse_header(&header_buf) {
                     Ok(h) => h,
-                    Err(_) => break,
+                    Err(_) => {
+                        broken.store(true, Ordering::Relaxed);
+                        break;
+                    }
                 };
                 if header.zipsize > 0 {
                     let mut body = vec![0u8; header.zipsize as usize];
                     if guard.read_exact(&mut body).is_err() {
+                        broken.store(true, Ordering::Relaxed);
                         break;
                     }
                 }
                 consecutive += 1;
                 if consecutive >= MAX_CONSECUTIVE_HEARTBEATS {
+                    // 与 Python 参考实现一致：连续保活达到上限后主动断开连接，
+                    // 让下一次命令走「断线重连」路径（连接已被服务器悄悄丢弃时尤其重要）。
+                    broken.store(true, Ordering::Relaxed);
                     break;
                 }
             }

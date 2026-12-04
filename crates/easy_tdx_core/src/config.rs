@@ -248,14 +248,25 @@ pub fn get_port() -> u16 {
 }
 
 /// 超时秒数。优先级：环境变量 > config.json > 内嵌默认值。
+///
+/// 非法值（负数、NaN、无穷、<= 0）一律回退到默认值：这些值无法转换成
+/// `Duration`，若放任下去会在 `Duration::from_secs_f64` 处 panic。
 pub fn get_timeout() -> f64 {
     if let Some(timeout) = env_str("EASY_TDX_TIMEOUT").and_then(|v| v.parse::<f64>().ok()) {
-        return timeout;
+        if is_valid_timeout(timeout) {
+            return timeout;
+        }
     }
     let cfg = load();
     cfg.get("timeout")
         .and_then(Value::as_f64)
+        .filter(|v| is_valid_timeout(*v))
         .unwrap_or(FALLBACK_TIMEOUT_SECS)
+}
+
+/// 超时值是否合法（有限且大于 0）。
+pub fn is_valid_timeout(timeout: f64) -> bool {
+    timeout.is_finite() && timeout > 0.0
 }
 
 /// 保存最佳主机到配置文件；首次写入时补全默认配置项。
@@ -402,6 +413,13 @@ mod tests {
         assert_eq!(get_port(), 7709);
         assert!((get_timeout() - 3.5).abs() < f64::EPSILON);
         env::remove_var("EASY_TDX_PORT");
+        env::remove_var("EASY_TDX_TIMEOUT");
+
+        // 4b) 非法超时（负数 / NaN / 0）回退到默认值，不允许 panic
+        for bad in ["-1", "nan", "0"] {
+            env::set_var("EASY_TDX_TIMEOUT", bad);
+            assert_eq!(get_timeout(), FALLBACK_TIMEOUT_SECS);
+        }
         env::remove_var("EASY_TDX_TIMEOUT");
 
         let _ = fs::remove_dir_all(&dir);

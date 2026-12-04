@@ -43,8 +43,9 @@ Implemented:
   `best_mac_ex_host` / `mac_ex_hosts` / `mac_hosts`），env 覆盖 `EASY_TDX_EX_HOST` /
   `EASY_TDX_MAC_EX_HOST`
 - connection lifecycle: `close()` / `ensure_connected()`, heartbeat thread
-  (opt-in, `heartbeat_interval`), auto-reconnect with the 0.1/0.5/1.0/2.0s backoff and
-  host failover to the known-host list, `ping_all()` latency probing
+  (default 15s, `heartbeat_interval=0` disables it), auto-reconnect with the
+  0.1/0.5/1.0/2.0s backoff and host failover to the known-host list,
+  `ping_all()` latency probing
 - PyO3 `PyTdxClient` methods for the commands above
 - exception layer: `TdxError` / `TdxConnectionError` / `TdxDecodeError` /
   `TdxCommandError` / `TdxFileNotFoundError` / `TdxOfflineError`

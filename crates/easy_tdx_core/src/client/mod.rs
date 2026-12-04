@@ -7,7 +7,7 @@ pub mod mac;
 use crate::commands::base::Command;
 use crate::config::{get_best_host, get_known_hosts, get_port, get_timeout, save_best_host};
 use crate::error::{Result, TdxError};
-use crate::transport::sync::{ping_all, TdxConnection};
+use crate::transport::sync::{ping_all, TdxConnection, DEFAULT_HEARTBEAT_INTERVAL};
 
 /// 断线重连的指数退避序列（秒）；与原 Python 实现一致。
 pub const RETRY_DELAYS: [f64; 4] = [0.1, 0.5, 1.0, 2.0];
@@ -45,41 +45,43 @@ impl TdxClient {
         } else {
             Vec::new()
         };
+        let mut client = Self {
+            host: host.to_string(),
+            port,
+            timeout,
+            conn: None,
+            auto_reconnect: true,
+            heartbeat_interval: DEFAULT_HEARTBEAT_INTERVAL,
+            known_hosts: known_hosts.clone(),
+            failover,
+        };
         match TdxConnection::connect(host, port, timeout) {
-            Ok(conn) => Ok(Self {
-                host: host.to_string(),
-                port,
-                timeout,
-                conn: Some(conn),
-                auto_reconnect: true,
-                heartbeat_interval: 0.0,
-                known_hosts,
-                failover,
-            }),
+            Ok(conn) => {
+                client.conn = Some(conn);
+            }
             Err(err) => {
                 if !failover {
                     return Err(err);
                 }
+                let mut connected = false;
                 for candidate in &known_hosts {
                     if candidate == host {
                         continue;
                     }
                     if let Ok(conn) = TdxConnection::connect(candidate, port, timeout) {
-                        return Ok(Self {
-                            host: candidate.clone(),
-                            port,
-                            timeout,
-                            conn: Some(conn),
-                            auto_reconnect: true,
-                            heartbeat_interval: 0.0,
-                            known_hosts,
-                            failover,
-                        });
+                        client.host = candidate.clone();
+                        client.conn = Some(conn);
+                        connected = true;
+                        break;
                     }
                 }
-                Err(err)
+                if !connected {
+                    return Err(err);
+                }
             }
         }
+        client.start_heartbeat();
+        Ok(client)
     }
 
     /// 用默认配置连接（最佳主机 / 默认端口 / 默认超时）。
@@ -158,9 +160,7 @@ impl TdxClient {
     pub fn connect(&mut self) -> Result<()> {
         self.close();
         let mut conn = TdxConnection::connect(&self.host, self.port, self.timeout)?;
-        if self.heartbeat_interval > 0.0 {
-            conn.start_heartbeat(self.heartbeat_interval);
-        }
+        conn.start_heartbeat(self.heartbeat_interval);
         self.conn = Some(conn);
         Ok(())
     }
@@ -181,12 +181,16 @@ impl TdxClient {
     }
 
     /// 启动心跳线程。
+    ///
+    /// `heartbeat_interval` 非有限值或 <= 0 时视为「关闭心跳」，并停止已在运行的
+    /// 心跳线程（参考实现里 `interval > 0` 对 NaN 为 False，即 NaN 表示关闭）。
     pub fn start_heartbeat(&mut self) {
-        if self.heartbeat_interval <= 0.0 {
-            return;
-        }
         if let Some(conn) = self.conn.as_mut() {
-            conn.start_heartbeat(self.heartbeat_interval);
+            if self.heartbeat_interval.is_finite() && self.heartbeat_interval > 0.0 {
+                conn.start_heartbeat(self.heartbeat_interval);
+            } else {
+                conn.stop_heartbeat();
+            }
         }
     }
 
