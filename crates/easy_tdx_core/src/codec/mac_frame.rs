@@ -20,10 +20,22 @@ pub const MAC_CUSTOMIZE: u32 = 0;
 /// MAC 协议版本。
 pub const MAC_VERSION: u8 = 1;
 
+/// MAC 帧头中 zipsize / unzipsize 字段能表示的最大长度。
+pub const MAC_MAX_INNER_LEN: usize = u16::MAX as usize;
+
 /// 构建 MAC 协议请求帧：10 字节头 + 2 字节 msg_id + body。
 ///
 /// `body` 不含 msg_id 前缀；长度与 msg_id 一起计入 zipsize / unzipsize。
+///
+/// 帧头的长度字段只有 16 位，因此 `body` 超过
+/// [`MAC_MAX_INNER_LEN`] - 2 时会被截断（参考实现直接抛 struct.error）。
+/// 常见的大请求（如批量报价）应在命令层先做数量校验。
 pub fn build_mac_request(msg_id: u16, body: &[u8], head_flag: u8) -> Vec<u8> {
+    let body = if body.len() + 2 > MAC_MAX_INNER_LEN {
+        &body[..MAC_MAX_INNER_LEN - 2]
+    } else {
+        body
+    };
     let inner_len = (2 + body.len()) as u16;
     let mut out = Vec::with_capacity(MAC_HEADER_FMT_SIZE + 2 + body.len());
     out.push(head_flag);

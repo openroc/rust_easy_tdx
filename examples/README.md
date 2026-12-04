@@ -28,6 +28,7 @@ python examples/03_kline/security_bars.py
 | `connect.py` | `TdxClient()` / `TdxClient.from_best_host()` / `TdxClient(host)` |
 | `ping_servers.py` | `ping_all` / `ping_mac_all` / `ping_host` |
 | `heartbeat.py` | `connect` / `disconnect` / `ensure_connected` / 心跳与自动重连 |
+| `error_handling.py` | 异常体系：`TdxError` / `TdxConnectionError` / `TdxIOError` 等 |
 
 ### 02_market_info —— 市场信息
 

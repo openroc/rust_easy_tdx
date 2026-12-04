@@ -48,7 +48,7 @@ Implemented:
   `ping_all()` latency probing
 - PyO3 `PyTdxClient` methods for the commands above
 - exception layer: `TdxError` / `TdxConnectionError` / `TdxDecodeError` /
-  `TdxCommandError` / `TdxFileNotFoundError` / `TdxOfflineError`
+  `TdxCommandError` / `TdxFileNotFoundError` / `TdxOfflineError` / `TdxIOError`
   （定义在 Rust 扩展里，Python 侧 `easy_tdx.exceptions` 再导出）
 - offline parsers for fixture-based tests:
   - `parse_security_quotes(body)`
@@ -376,12 +376,15 @@ Python 侧只是再导出，因此 Rust 抛出的就是这些类）：
 
 ```
 Exception
-└── TdxError                     所有 easy-tdx 异常的基类
-    ├── TdxConnectionError       TCP 连接失败或超时
-    ├── TdxDecodeError           响应报文解析失败
-    ├── TdxCommandError          命令执行失败（服务器返回错误）
-    ├── TdxFileNotFoundError     本地数据文件不存在
-    └── TdxOfflineError          离线数据读取失败
+├── TdxError                     所有 easy-tdx 异常的基类
+│   ├── TdxConnectionError       TCP 连接失败或超时
+│   ├── TdxDecodeError           响应报文解析失败
+│   ├── TdxCommandError          命令执行失败（服务器返回错误）
+│   ├── TdxFileNotFoundError     本地数据文件不存在
+│   ├── TdxOfflineError          离线数据读取失败
+│   └── TdxIOError               本地文件读写失败（同时也是 OSError）
+└── OSError
+    └── TdxIOError               同上：`TdxIOError` 同时继承 `TdxError` 与 `OSError`
 ```
 
 Rust 错误到 Python 异常的映射：
@@ -392,7 +395,7 @@ Rust 错误到 Python 异常的映射：
 | `Decode` | `TdxDecodeError` |
 | `Command` | `TdxCommandError` |
 | `InvalidArgument` | `ValueError` |
-| `Io`（配置文件读写） | `OSError` |
+| `Io`（配置文件读写） | `TdxIOError`（也是 `OSError`） |
 
 ```python
 from easy_tdx.exceptions import TdxConnectionError, TdxDecodeError

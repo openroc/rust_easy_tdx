@@ -31,16 +31,21 @@ class _FakeExClient:
         return self.batches.pop(0)
 
 
-def _record(hour=9, minute=30, second=0, price=431400, volume=100, nature=1):
+def _record(hour=9, minute=30, second=0, price=431400, volume=100, nature=1, zengcang=0):
     return {
         "hour": hour,
         "minute": minute,
         "second": second,
         "price": price,
         "volume": volume,
-        "zengcang": 0,
+        "zengcang": zengcang,
         "nature": nature,
     }
+
+
+def _distinct_records(count, start=0):
+    """生成 count 条互不相同的逐笔成交记录。"""
+    return [_record(second=start + i) for i in range(count)]
 
 
 class ExModelsTest(unittest.TestCase):
@@ -73,13 +78,21 @@ class HkTransactionTest(unittest.TestCase):
         self.assertEqual((mapped.time.hour, mapped.time.minute), (9, 30))
 
     def test_fetch_hk_transactions_paginates(self):
-        client = _FakeExClient([[_record()] * 2, [_record()] * 2])
+        client = _FakeExClient([_distinct_records(2), _distinct_records(2, start=2)])
         with mock.patch.object(hk, "_HK_TRANSACTION_PAGE_SIZE", 2):
             result = hk.fetch_hk_transactions(client, 31, "00700", None, 0, 4)
         self.assertEqual(len(result), 4)
         self.assertEqual(client.calls[0][0], "today")
         # 第二页的 start 偏移量为上一页返回条数
         self.assertEqual(client.calls[1][3], 2)
+
+    def test_fetch_hk_transactions_dedups_repeated_page(self):
+        # 服务器翻页越界时会重复返回最后一页，内容重复的记录只保留一条。
+        page = _distinct_records(2)
+        client = _FakeExClient([page, list(page)])
+        with mock.patch.object(hk, "_HK_TRANSACTION_PAGE_SIZE", 2):
+            result = hk.fetch_hk_transactions(client, 31, "00700", None, 0, 4)
+        self.assertEqual(len(result), 2)
 
     def test_fetch_hk_transactions_uses_history_command(self):
         client = _FakeExClient([[_record()]])
@@ -88,17 +101,26 @@ class HkTransactionTest(unittest.TestCase):
         self.assertEqual(client.calls[0][3], 20250108)
 
     def test_fetch_all_hk_transactions_stops_on_short_page(self):
-        client = _FakeExClient([[_record()] * 2])
+        client = _FakeExClient([_distinct_records(2)])
         result = hk.fetch_all_hk_transactions(client, 31, "00700", None)
         self.assertEqual(len(result), 2)
         self.assertEqual(len(client.calls), 1)
 
     def test_fetch_all_hk_transactions_caps_pages(self):
-        full = [_record()] * hk._HK_TRANSACTION_PAGE_SIZE
-        client = _FakeExClient([list(full) for _ in range(hk._HK_TRANSACTION_MAX_PAGES + 5)])
-        result = hk.fetch_all_hk_transactions(client, 31, "00700", None)
-        self.assertEqual(len(client.calls), hk._HK_TRANSACTION_MAX_PAGES)
-        self.assertEqual(len(result), hk._HK_TRANSACTION_MAX_PAGES * hk._HK_TRANSACTION_PAGE_SIZE)
+        page_size = 3
+        max_pages = 4
+        # 每页记录内容互不相同（否则会被去重逻辑合并）。
+        pages = [
+            _distinct_records(page_size, start=page * page_size)
+            for page in range(max_pages + 5)
+        ]
+        client = _FakeExClient(pages)
+        with mock.patch.object(hk, "_HK_TRANSACTION_PAGE_SIZE", page_size), mock.patch.object(
+            hk, "_HK_TRANSACTION_MAX_PAGES", max_pages
+        ):
+            result = hk.fetch_all_hk_transactions(client, 31, "00700", None)
+        self.assertEqual(len(client.calls), max_pages)
+        self.assertEqual(len(result), max_pages * page_size)
 
 
 class ExClientTest(unittest.TestCase):

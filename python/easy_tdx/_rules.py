@@ -6,6 +6,8 @@
 
 from __future__ import annotations
 
+from typing import Any
+
 __all__ = [
     "compute_price_limits",
     "get_no_limit_window_days",
@@ -54,6 +56,7 @@ def compute_price_limits(
     code: str,
     name: str,
     pre_close: float,
+    finance_info: Any | None = None,
     listed_days: int | None = None,
 ) -> tuple[float | None, float | None]:
     """根据板块规则计算涨跌停价。
@@ -65,6 +68,9 @@ def compute_price_limits(
     Returns:
         ``(limit_up, limit_down)``；无涨跌幅限制时返回 ``(None, None)``。
     """
+    # finance_info 在原实现中也未用于判定，保留参数以保持调用兼容。
+    _ = finance_info
+
     if pre_close <= 0:
         return None, None
 

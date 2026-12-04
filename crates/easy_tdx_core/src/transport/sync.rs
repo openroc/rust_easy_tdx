@@ -15,6 +15,12 @@ use super::timeout_duration;
 
 /// 心跳默认间隔（秒）。
 pub const DEFAULT_HEARTBEAT_INTERVAL: f64 = 15.0;
+/// 心跳读取响应的超时上限（秒）。
+///
+/// 心跳线程持有连接锁，若服务器不回应心跳包，读取会持续到超时。
+/// 这里限制为 5 秒，避免用户命令被无意阻塞过长时间。
+const HEARTBEAT_READ_TIMEOUT_CAP: f64 = 5.0;
+
 /// 连续心跳达到该次数后主动断开连接，交由上层重连。
 ///
 /// 与 Python 参考实现一致：`_MAX_CONSECUTIVE_HEARTBEATS = 20`，在连续发送 20 次保活包后关闭 socket，让下一次命令走「断线重连」路径。
@@ -53,7 +59,11 @@ impl TdxConnection {
             .map_err(|e| TdxError::Connection(format!("无法连接 {host}:{port}: {e}")))?;
         stream.set_read_timeout(Some(timeout_duration))?;
         stream.set_write_timeout(Some(timeout_duration))?;
-        stream.set_nodelay(true).ok();
+        // TCP_NODELAY 只是传输优化，失败不影响协议正确性，
+        // 但需要可见（不用 `.ok()` 静默吞掉）。
+        if let Err(err) = stream.set_nodelay(true) {
+            eprintln!("[easy_tdx] 设置 TCP_NODELAY 失败（不影响协议正确性）: {err}");
+        }
 
         let conn = Self {
             stream: Some(Arc::new(Mutex::new(stream))),
@@ -105,15 +115,24 @@ impl TdxConnection {
     }
 
     /// 发送 setup 命令并丢弃响应。
+    ///
+    /// 部分服务器对握手命令根本不返回内容；此时第一次读取会等到读超时。
+    /// 一旦确认服务器不回应握手，后续的 setup 命令就不再尝试读取，
+    /// 避免把最坏耗时从「N × 超时」压缩到「1 × 超时」，也避免迟到的响应
+    /// 留在流里造成后续命令错位。
     fn send_setup(&self) -> Result<()> {
+        let mut server_answers = true;
         for cmd in SETUP_COMMANDS {
             self.write_all(cmd)?;
-            // 部分服务器对握手不返回内容，读取失败时忽略。
-            let _ = self.try_read_frame();
+            if server_answers {
+                server_answers = self.try_read_frame().is_some();
+            }
         }
         if crate::config::use_setup_cmd3() {
             self.write_all(SETUP_CMD3)?;
-            let _ = self.try_read_frame();
+            if server_answers {
+                let _ = self.try_read_frame();
+            }
         }
         Ok(())
     }
@@ -199,6 +218,17 @@ impl TdxConnection {
             Err(_) => return,
         };
         let idle_ms = interval.as_millis() as u64;
+        // 心跳的读取使用较短的超时，避免无响应的服务器把用户的命令阻塞
+        // 整个 timeout（心跳线程持有连接锁）。
+        let heartbeat_read_timeout =
+            match timeout_duration(self.timeout.min(HEARTBEAT_READ_TIMEOUT_CAP)) {
+                Ok(d) => d,
+                Err(_) => return,
+            };
+        let socket_timeout = match timeout_duration(self.timeout) {
+            Ok(d) => d,
+            Err(_) => return,
+        };
 
         let handle = thread::spawn(move || {
             let mut consecutive: u32 = 0;
@@ -219,12 +249,16 @@ impl TdxConnection {
                     broken.store(true, Ordering::Relaxed);
                     break;
                 }
+                // 临时放短超时，读完后再恢复原值。
+                let _ = guard.set_read_timeout(Some(heartbeat_read_timeout));
                 let mut header_buf = [0u8; HEADER_SIZE];
-                if guard.read_exact(&mut header_buf).is_err() {
-                    broken.store(true, Ordering::Relaxed);
-                    break;
-                }
-                let header = match parse_header(&header_buf) {
+                let header_result = guard.read_exact(&mut header_buf).map_err(|_| ());
+                let header = match header_result {
+                    Ok(()) => parse_header(&header_buf),
+                    Err(()) => Err(TdxError::Connection("heartbeat read".to_string())),
+                };
+                let _ = guard.set_read_timeout(Some(socket_timeout));
+                let header = match header {
                     Ok(h) => h,
                     Err(_) => {
                         broken.store(true, Ordering::Relaxed);
@@ -233,7 +267,10 @@ impl TdxConnection {
                 };
                 if header.zipsize > 0 {
                     let mut body = vec![0u8; header.zipsize as usize];
-                    if guard.read_exact(&mut body).is_err() {
+                    let _ = guard.set_read_timeout(Some(heartbeat_read_timeout));
+                    let read_result = guard.read_exact(&mut body).map_err(|_| ());
+                    let _ = guard.set_read_timeout(Some(socket_timeout));
+                    if read_result.is_err() {
                         broken.store(true, Ordering::Relaxed);
                         break;
                     }

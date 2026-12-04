@@ -12,36 +12,22 @@
     except TdxDecodeError:
         ...   # 响应解析失败
 
+:exc:`TdxIOError` 是 Rust 扩展额外提供的类型，它同时继承 :exc:`TdxError`
+与 :exc:`OSError`：既能被 ``except TdxError`` 捕获，也能保持与原实现
+（配置写入失败直接抛 ``OSError``）的兼容性。
+
 异常类由 Rust 扩展定义（与协议实现同源），此处仅做再导出。
 """
 
-try:
-    from ._core import (
-        TdxCommandError,
-        TdxConnectionError,
-        TdxDecodeError,
-        TdxError,
-        TdxFileNotFoundError,
-        TdxOfflineError,
-    )
-except ImportError:  # pragma: no cover - 未编译扩展时的兜底定义
-    class TdxError(Exception):
-        """所有 easy-tdx 异常的基类"""
-
-    class TdxConnectionError(TdxError):
-        """TCP 连接失败或超时"""
-
-    class TdxDecodeError(TdxError):
-        """响应报文解析失败"""
-
-    class TdxCommandError(TdxError):
-        """命令执行失败（服务器返回错误）"""
-
-    class TdxFileNotFoundError(TdxError):
-        """本地数据文件不存在"""
-
-    class TdxOfflineError(TdxError):
-        """离线数据读取失败（路径未配置、文件格式错误等）"""
+from ._core import (
+    TdxCommandError,
+    TdxConnectionError,
+    TdxDecodeError,
+    TdxError,
+    TdxFileNotFoundError,
+    TdxIOError,
+    TdxOfflineError,
+)
 
 __all__ = [
     "TdxError",
@@ -50,4 +36,5 @@ __all__ = [
     "TdxCommandError",
     "TdxFileNotFoundError",
     "TdxOfflineError",
+    "TdxIOError",
 ]

@@ -64,7 +64,11 @@ impl ExConnection {
             .map_err(|e| TdxError::Connection(format!("无法连接 {host}:{port}: {e}")))?;
         stream.set_read_timeout(Some(timeout_duration))?;
         stream.set_write_timeout(Some(timeout_duration))?;
-        stream.set_nodelay(true).ok();
+        // TCP_NODELAY 只是传输优化，失败不影响协议正确性，
+        // 但需要可见（不用 `.ok()` 静默吞掉）。
+        if let Err(err) = stream.set_nodelay(true) {
+            eprintln!("[easy_tdx] 设置 TCP_NODELAY 失败（不影响协议正确性）: {err}");
+        }
 
         Ok(Self {
             stream: Some(Arc::new(Mutex::new(stream))),

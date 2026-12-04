@@ -22,10 +22,7 @@ from .models import (
     XdxrRecord,
 )
 
-try:
-    from . import _core
-except ImportError:  # pragma: no cover - allows pure-python usage in dev
-    _core = None
+from . import _core
 
 
 _logger = logging.getLogger(__name__)
@@ -38,14 +35,6 @@ _logger = logging.getLogger(__name__)
 _FUND_FLOW_FALLBACK_MAX_DAYS = 250
 
 
-def _require_core() -> Any:
-    if _core is None:
-        raise RuntimeError(
-            "Rust extension easy_tdx._core is not installed. Build with maturin."
-        )
-    return _core
-
-
 def quotes_from_bytes(body: bytes, as_models: bool = False) -> list[Any]:
     """Parse a raw TDX security-quotes response body (useful for offline tests).
 
@@ -54,7 +43,7 @@ def quotes_from_bytes(body: bytes, as_models: bool = False) -> list[Any]:
         as_models: True 时返回 ``SecurityQuote`` 列表（与原实现的解析结果一致），
             False 时返回 dict 列表。
     """
-    rows = _require_core().parse_security_quotes(body)
+    rows = _core.parse_security_quotes(body)
     if as_models:
         return [SecurityQuote.from_dict(row) for row in rows]
     return rows
@@ -66,14 +55,14 @@ def quotes_df_from_bytes(body: bytes) -> pd.DataFrame:
 
 def count_from_bytes(body: bytes) -> int:
     """Parse a raw TDX security-count response body."""
-    return _require_core().parse_security_count(body)
+    return _core.parse_security_count(body)
 
 
 def security_list_from_bytes(
     body: bytes, market: int, as_models: bool = False
 ) -> list[Any]:
     """Parse a raw TDX security-list response body for the given market."""
-    rows = _require_core().parse_security_list(body, market)
+    rows = _core.parse_security_list(body, market)
     if as_models:
         return [SecurityInfo.from_dict(row) for row in rows]
     return rows
@@ -87,7 +76,7 @@ def bars_from_bytes(
     body: bytes, category: int, as_models: bool = False
 ) -> list[Any]:
     """Parse a raw TDX security-bars response body for the given K-line category."""
-    rows = _require_core().parse_security_bars(body, category)
+    rows = _core.parse_security_bars(body, category)
     if as_models:
         return [SecurityBar.from_dict(row) for row in rows]
     return rows
@@ -103,7 +92,7 @@ def index_bars_from_bytes(
     body: bytes, category: int, as_models: bool = False
 ) -> list[Any]:
     """Parse a raw TDX index-bars response body for the given K-line category."""
-    rows = _require_core().parse_index_bars(body, category)
+    rows = _core.parse_index_bars(body, category)
     if as_models:
         return [SecurityBar.from_dict(row) for row in rows]
     return rows
@@ -118,10 +107,7 @@ def index_bars_df_from_bytes(
 def _minute_datetime_list(date: int, count: int) -> list[str]:
     """A 股分时 240 条的时间标签：0-119 = 9:30~11:29，120-239 = 13:00~14:59。"""
     base = pd.Timestamp(year=date // 10000, month=(date // 100) % 100, day=date % 100)
-    minutes = list(range(9 * 60 + 30, 9 * 60 + 30 + 120)) + list(
-        range(13 * 60, 13 * 60 + 120)
-    )
-    stamps = base + pd.to_timedelta(minutes[:count], unit="m")
+    stamps = base + pd.to_timedelta(_df.minute_offsets(count), unit="m")
     return [s.strftime("%Y-%m-%d %H:%M:%S") for s in stamps]
 
 
@@ -129,7 +115,7 @@ def history_minute_time_from_bytes(
     body: bytes, date: int, as_models: bool = False
 ) -> list[Any]:
     """Parse a raw TDX history-minute-time response body."""
-    bars = _require_core().parse_history_minute_time(body)
+    bars = _core.parse_history_minute_time(body)
     for bar, stamp in zip(bars, _minute_datetime_list(date, len(bars))):
         bar["datetime"] = stamp
     if as_models:
@@ -143,7 +129,7 @@ def history_minute_time_df_from_bytes(body: bytes, date: int) -> pd.DataFrame:
 
 def finance_info_from_bytes(body: bytes, as_models: bool = False) -> Any:
     """Parse a raw TDX finance-info response body."""
-    row = _require_core().parse_finance_info(body)
+    row = _core.parse_finance_info(body)
     if as_models:
         return FinanceInfo.from_dict(row)
     return row
@@ -155,7 +141,7 @@ def finance_info_df_from_bytes(body: bytes) -> pd.DataFrame:
 
 def xdxr_info_from_bytes(body: bytes, as_models: bool = False) -> list[Any]:
     """Parse a raw TDX xdxr-info response body."""
-    rows = _require_core().parse_xdxr_info(body)
+    rows = _core.parse_xdxr_info(body)
     if as_models:
         return [XdxrRecord.from_dict(row) for row in rows]
     return rows
@@ -167,7 +153,7 @@ def xdxr_info_df_from_bytes(body: bytes) -> pd.DataFrame:
 
 def transaction_data_from_bytes(body: bytes, as_models: bool = False) -> list[Any]:
     """Parse a raw TDX current-day transaction response body."""
-    rows = _require_core().parse_transaction_data(body)
+    rows = _core.parse_transaction_data(body)
     if as_models:
         return [TransactionRecord.from_dict(row) for row in rows]
     return rows
@@ -181,7 +167,7 @@ def history_transaction_data_from_bytes(
     body: bytes, as_models: bool = False
 ) -> list[Any]:
     """Parse a raw TDX history transaction response body."""
-    rows = _require_core().parse_history_transaction_data(body)
+    rows = _core.parse_history_transaction_data(body)
     if as_models:
         return [TransactionRecord.from_dict(row) for row in rows]
     return rows
@@ -197,7 +183,7 @@ def company_info_category_from_bytes(
     body: bytes, as_models: bool = False
 ) -> list[Any]:
     """Parse a raw TDX company-info category response body."""
-    rows = _require_core().parse_company_info_category(body)
+    rows = _core.parse_company_info_category(body)
     if as_models:
         return [CompanyInfoCategory(**row) for row in rows]
     return rows
@@ -209,12 +195,12 @@ def company_info_category_df_from_bytes(body: bytes) -> pd.DataFrame:
 
 def company_info_content_from_bytes(body: bytes) -> str:
     """Parse a raw TDX company-info content response body (GBK text)."""
-    return _require_core().parse_company_info_content(body)
+    return _core.parse_company_info_content(body)
 
 
 def minute_time_from_bytes(body: bytes, as_models: bool = False) -> list[Any]:
     """Parse a raw TDX today-minute-time response body."""
-    rows = _require_core().parse_minute_time(body)
+    rows = _core.parse_minute_time(body)
     if as_models:
         return [MinuteBar.from_dict(row) for row in rows]
     return rows
@@ -226,7 +212,7 @@ def minute_time_df_from_bytes(body: bytes, date: int | None = None) -> pd.DataFr
 
 def history_fund_flow_from_bytes(body: bytes, as_models: bool = False) -> list[Any]:
     """Parse a raw TDX history fund-flow response body."""
-    rows = _require_core().parse_history_fund_flow(body)
+    rows = _core.parse_history_fund_flow(body)
     if as_models:
         return [HistoricalFundFlow.from_dict(row) for row in rows]
     return rows
@@ -238,17 +224,17 @@ def history_fund_flow_df_from_bytes(body: bytes) -> pd.DataFrame:
 
 def block_info_meta_from_bytes(body: bytes) -> tuple[int, str]:
     """Parse a raw TDX block-info meta response body (size, md5 hash)."""
-    return _require_core().parse_block_info_meta(body)
+    return _core.parse_block_info_meta(body)
 
 
 def block_info_from_bytes(body: bytes) -> bytes:
     """Parse a raw TDX block-info chunk response body."""
-    return _require_core().parse_block_info(body)
+    return _core.parse_block_info(body)
 
 
 def report_file_from_bytes(body: bytes) -> bytes:
     """Parse a raw TDX report-file chunk response body."""
-    return _require_core().parse_report_file(body)
+    return _core.parse_report_file(body)
 
 
 # --------------------------------------------------------------------------- #
@@ -256,34 +242,15 @@ def report_file_from_bytes(body: bytes) -> bytes:
 # --------------------------------------------------------------------------- #
 
 
-def get_best_host() -> str:
-    """当前最佳主机（环境变量 > 配置文件 > 内嵌默认值）。"""
-    return _require_core().get_best_host()
-
-
-def get_known_hosts() -> list[str]:
-    """候选行情节点列表。"""
-    return _require_core().get_known_hosts()
-
-
-def get_calc_hosts() -> list[str]:
-    """计算节点列表（财报等）。"""
-    return _require_core().get_calc_hosts()
-
-
-def get_port() -> int:
-    """默认端口。"""
-    return _require_core().get_port()
-
-
-def get_timeout() -> float:
-    """默认超时秒数。"""
-    return _require_core().get_timeout()
-
-
-def save_best_host(host: str) -> None:
-    """把最佳主机写入配置文件（`~/.easy_tdx/config.json`）。"""
-    _require_core().save_best_host(host)
+# 配置读写统一放在 config.py（与原实现一致），这里只做再导出以保持兼容。
+from .config import (  # noqa: E402
+    get_best_host,
+    get_calc_hosts,
+    get_known_hosts,
+    get_port,
+    get_timeout,
+    save_best_host,
+)
 
 
 def ping_all(
@@ -292,7 +259,7 @@ def ping_all(
     timeout: float = 5.0,
 ) -> list[tuple[str, float]]:
     """并发测速候选节点，按延迟升序返回 `(host, latency)`。"""
-    return _require_core().ping_all(hosts, port, timeout)
+    return _core.ping_all(hosts, port, timeout)
 
 
 class TdxClient:
@@ -323,7 +290,7 @@ class TdxClient:
             heartbeat_interval: 心跳间隔秒数，0 表示关闭（默认 15，与参考实现一致）。
             strict_host: 只使用指定主机，不做故障转移（计算节点用）。
         """
-        self._inner = _require_core().PyTdxClient(
+        self._inner = _core.PyTdxClient(
             host, port, timeout, auto_reconnect, heartbeat_interval, strict_host
         )
 
@@ -334,11 +301,11 @@ class TdxClient:
     @classmethod
     def from_best_host(cls, hosts: list[str] | None = None) -> "TdxClient":
         """测速候选节点，连接延迟最低的一台并记录到配置文件。"""
-        results = _require_core().ping_all(hosts, None, 5.0)
+        results = _core.ping_all(hosts, None, 5.0)
         if not results:
             raise TdxConnectionError("没有可用的行情节点")
         best_host = results[0][0]
-        _require_core().save_best_host(best_host)
+        _core.save_best_host(best_host)
         return cls(host=best_host)
 
     @staticmethod
@@ -348,7 +315,7 @@ class TdxClient:
         timeout: float = 5.0,
     ) -> list[tuple[str, float]]:
         """并发测速候选节点，按延迟升序返回 `(host, latency)`。"""
-        return _require_core().ping_all(hosts, port, timeout)
+        return ping_all(hosts, port, timeout)
 
     @property
     def host(self) -> str:

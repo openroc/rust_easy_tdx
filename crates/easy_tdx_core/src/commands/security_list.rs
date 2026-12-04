@@ -1,3 +1,4 @@
+use crate::codec::gbk::decode_gbk_rstrip;
 use crate::codec::volume::decode_volume;
 use crate::error::{Result, TdxError};
 use crate::models::enums::Market;
@@ -31,11 +32,6 @@ fn read_u16(body: &[u8], pos: usize, ctx: &str) -> Result<u16> {
     Ok(u16::from_le_bytes(bytes))
 }
 
-fn decode_gbk(bytes: &[u8]) -> String {
-    let (text, _, _) = encoding_rs::GBK.decode(bytes);
-    text.trim_end_matches('\0').to_string()
-}
-
 fn decode_code(bytes: &[u8]) -> String {
     String::from_utf8_lossy(bytes)
         .trim_end_matches('\0')
@@ -66,7 +62,7 @@ impl Command for GetSecurityListCmd {
 
             let code = decode_code(&raw[0..6]);
             let volunit = u16::from_le_bytes([raw[6], raw[7]]);
-            let name = decode_gbk(&raw[8..16]);
+            let name = decode_gbk_rstrip(&raw[8..16]);
             let decimal_point = raw[20];
             let pre_close_raw = u32::from_le_bytes([raw[21], raw[22], raw[23], raw[24]]);
             let pre_close = decode_volume(pre_close_raw);

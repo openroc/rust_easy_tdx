@@ -27,6 +27,7 @@ fn get_datetime_minute(data: &[u8], pos: usize) -> Result<(i32, u32, u32, u32, u
     let day = ((zipday % 2048) % 100) as u32;
     let hour = (tminutes / 60) as u32;
     let minute = (tminutes % 60) as u32;
+    check_ymdhm(year, month, day, hour, minute, "minute datetime")?;
     Ok((year, month, day, hour, minute, pos + 4))
 }
 
@@ -35,7 +36,21 @@ fn get_datetime_day(data: &[u8], pos: usize) -> Result<(i32, u32, u32, u32, u32,
     let year = (zipday / 10000) as i32;
     let month = ((zipday % 10000) / 100) as u32;
     let day = (zipday % 100) as u32;
+    check_ymdhm(year, month, day, 15, 0, "day datetime")?;
     Ok((year, month, day, 15, 0, pos + 4))
+}
+
+/// 校验解析出的日期/时间在合理范围内。
+///
+/// 服务器返回的时间字段有时会异常（如月份为 0），
+/// 直接传给 pandas 会得到无法解释的日期，这里提前报错。
+fn check_ymdhm(year: i32, month: u32, day: u32, hour: u32, minute: u32, ctx: &str) -> Result<()> {
+    if !(1..=12).contains(&month) || !(1..=31).contains(&day) || hour > 23 || minute > 59 {
+        return Err(TdxError::Decode(format!(
+            "{ctx}: 日期/时间非法 ({year}-{month}-{day} {hour}:{minute})"
+        )));
+    }
+    Ok(())
 }
 
 /// 解析 2 字节时间（自 00:00 起的分钟数）。

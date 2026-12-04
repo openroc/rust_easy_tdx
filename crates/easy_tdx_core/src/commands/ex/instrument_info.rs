@@ -4,7 +4,7 @@ use crate::error::Result;
 use crate::models::ex::ExInstrumentInfo;
 
 use super::super::base::Command;
-use super::util::{decode_gbk_rstrip_nul, read_u16};
+use super::util::{decode_gbk_rstrip, read_u16};
 
 /// 获取扩展行情市场中的商品信息列表。
 #[derive(Debug, Clone, Copy)]
@@ -52,9 +52,9 @@ impl Command for GetExInstrumentInfoCmd {
             results.push(ExInstrumentInfo {
                 category,
                 market,
-                code: decode_gbk_rstrip_nul(raw_code),
-                name: decode_gbk_rstrip_nul(raw_name),
-                desc: decode_gbk_rstrip_nul(raw_desc),
+                code: decode_gbk_rstrip(raw_code),
+                name: decode_gbk_rstrip(raw_name),
+                desc: decode_gbk_rstrip(raw_desc),
             });
         }
         Ok(results)

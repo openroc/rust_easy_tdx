@@ -18,6 +18,8 @@ from typing import Any
 
 import pandas as pd
 
+from . import _fundflow
+
 # 分钟级 K 线 category → 每根 bar 的分钟数（与原实现 _CATEGORY_MINUTES 一致）
 _CATEGORY_MINUTES: dict[int, int] = {0: 5, 1: 15, 2: 30, 3: 60, 7: 1, 8: 3}
 
@@ -146,7 +148,8 @@ XDXR_COLUMNS: list[str] = [
     "hou_zongguben",
 ]
 
-FUND_FLOW_COLUMNS: list[str] = [
+# 历史资金流列顺序（与 _fundflow.HISTORICAL_FUND_FLOW_COLUMNS 一致）。
+HISTORICAL_FUND_FLOW_COLUMNS: list[str] = [
     "super_in",
     "super_out",
     "large_in",
@@ -156,20 +159,15 @@ FUND_FLOW_COLUMNS: list[str] = [
     "small_in",
     "small_out",
 ]
+
+#: 旧名（保留兼容）：历史资金流列名。
+FUND_FLOW_COLUMNS: list[str] = HISTORICAL_FUND_FLOW_COLUMNS
 
 COMPANY_CATEGORY_COLUMNS: list[str] = ["name", "filename", "start", "length"]
 
 # 单只股票当日资金流（与原实现 FundFlow 字段顺序一致）
-FUND_FLOW_STAT_COLUMNS: list[str] = [
-    "super_in",
-    "large_in",
-    "medium_in",
-    "small_in",
-    "super_out",
-    "large_out",
-    "medium_out",
-    "small_out",
-]
+# 直接复用 _fundflow 里的定义，避免两处重复保持同步。
+FUND_FLOW_STAT_COLUMNS: list[str] = list(_fundflow.FUND_FLOW_COLUMNS)
 
 # 全市场涨跌统计（与原实现 MarketStat 字段顺序一致）
 MARKET_STAT_COLUMNS: list[str] = [
@@ -269,6 +267,22 @@ def _base_timestamp(date: int) -> pd.Timestamp:
     return pd.Timestamp(year=date // 10000, month=(date // 100) % 100, day=date % 100)
 
 
+def minute_offsets(count: int) -> list[int]:
+    """分时数据的分钟偏移（从 9:30 起算）。
+
+    A 股交易日共 240 分钟：0-119 = 9:30~11:29，120-239 = 13:00~14:59。
+    超过 240 条时按顺序继续延长（不再拉到下一个交易日）。
+    """
+    minutes = list(range(9 * 60 + 30, 9 * 60 + 30 + 120)) + list(
+        range(13 * 60, 13 * 60 + 120)
+    )
+    if count <= len(minutes):
+        return minutes[:count]
+    extra = count - len(minutes)
+    minutes.extend(range(15 * 60, 15 * 60 + extra))
+    return minutes
+
+
 def bars_df(
     records: list[dict[str, Any]],
     category: int,
@@ -320,10 +334,7 @@ def minute_df(records: list[dict[str, Any]], date: int | None = None) -> pd.Data
 
     df = df.drop(columns=[c for c in ("datetime", "date") if c in df.columns])
     base = _base_timestamp(date if date is not None else today())
-    n = len(df)
-    minutes = (list(range(9 * 60 + 30, 9 * 60 + 30 + 120)) + list(range(13 * 60, 13 * 60 + 120)))[
-        :n
-    ]
+    minutes = minute_offsets(len(df))
     df.insert(0, "datetime", base + pd.to_timedelta(minutes, unit="m"))
     return _reindex(df, ["datetime", "price", "vol"])
 
@@ -379,7 +390,7 @@ def fund_flow_df(records: list[dict[str, Any]]) -> pd.DataFrame:
     if df.empty:
         return df
     df.insert(0, "date", pd.to_datetime(_date_str(df)))
-    return _reindex(df, ["date", *FUND_FLOW_COLUMNS])
+    return _reindex(df, ["date", *HISTORICAL_FUND_FLOW_COLUMNS])
 
 
 def company_category_df(records: list[dict[str, Any]]) -> pd.DataFrame:

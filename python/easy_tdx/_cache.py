@@ -7,6 +7,8 @@
 from __future__ import annotations
 
 import json
+import os
+import tempfile
 from datetime import datetime
 from pathlib import Path
 from typing import Any
@@ -21,14 +23,22 @@ __all__ = [
 
 _SHANGHAI_TZ = ZoneInfo("Asia/Shanghai")
 
-CACHE_DIR = Path.home() / ".easy_tdx" / "cache"
+def _cache_dir() -> Path:
+    """缓存目录：优先 ``EASY_TDX_CONFIG_DIR``，其次 ``~/.easy_tdx/cache``。"""
+    override = os.environ.get("EASY_TDX_CONFIG_DIR")
+    if override:
+        return Path(override) / "cache"
+    return Path.home() / ".easy_tdx" / "cache"
+
+
+CACHE_DIR = _cache_dir()
 CACHE_MAX_AGE = 86400  # 1 天
 _CACHE_FILE = "security_list_all.json"
 
 
 def load_security_list_cache() -> list[dict[str, Any]] | None:
     """读取缓存的证券列表；缓存不存在或过期时返回 ``None``。"""
-    path = CACHE_DIR / _CACHE_FILE
+    path = _cache_dir() / _CACHE_FILE
     if not path.exists():
         return None
     try:
@@ -45,13 +55,27 @@ def load_security_list_cache() -> list[dict[str, Any]] | None:
 
 
 def save_security_list_cache(stocks: list[dict[str, Any]]) -> None:
-    """把证券列表写入本地缓存。"""
-    CACHE_DIR.mkdir(parents=True, exist_ok=True)
+    """把证券列表写入本地缓存（先写临时文件再原子替换）。"""
+    cache_dir = _cache_dir()
+    cache_dir.mkdir(parents=True, exist_ok=True)
     data = {
         "updated": datetime.now(_SHANGHAI_TZ).isoformat(),
         "count": len(stocks),
         "data": stocks,
     }
-    (CACHE_DIR / _CACHE_FILE).write_text(
-        json.dumps(data, ensure_ascii=False), "utf-8"
+    target = cache_dir / _CACHE_FILE
+    fd, tmp_name = tempfile.mkstemp(
+        dir=str(cache_dir), prefix=".security_list_", suffix=".tmp"
     )
+    try:
+        with os.fdopen(fd, "w", encoding="utf-8", newline="") as fh:
+            fh.write(json.dumps(data, ensure_ascii=False))
+            fh.flush()
+            os.fsync(fh.fileno())
+        os.replace(tmp_name, target)
+    except BaseException:
+        try:
+            os.unlink(tmp_name)
+        except OSError:
+            pass
+        raise

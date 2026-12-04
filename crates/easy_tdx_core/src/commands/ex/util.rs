@@ -1,31 +1,9 @@
 //! 扩展行情（ex）协议共用的解析辅助函数。
 
-use encoding_rs::GBK;
-
 use crate::error::{Result, TdxError};
 
-/// 按 GBK 解码（无效字节替换为 U+FFFD，与 Python `errors="replace"` 一致）。
-pub fn decode_gbk(bytes: &[u8]) -> String {
-    let (text, _, _) = GBK.decode(bytes);
-    text.into_owned()
-}
-
-/// 按 GBK 解码并去掉尾部 NUL（对应 Python `decode(...).rstrip("\x00")`）。
-pub fn decode_gbk_rstrip_nul(bytes: &[u8]) -> String {
-    decode_gbk(bytes).trim_end_matches('\0').to_string()
-}
-
-/// 按 GBK 解码，先去掉首尾 NUL 字节再解码
-/// （对应 Python `bytes.strip(b"\x00").decode(...)`）。
-pub fn decode_gbk_strip_nul(bytes: &[u8]) -> String {
-    let start = bytes.iter().position(|b| *b != 0).unwrap_or(bytes.len());
-    let end = bytes
-        .iter()
-        .rposition(|b| *b != 0)
-        .map(|i| i + 1)
-        .unwrap_or(start);
-    decode_gbk(&bytes[start..end])
-}
+// GBK 编解码统一放在 crate::codec::gbk，与 A 股 / MAC 行情共用同一套实现。
+pub use crate::codec::gbk::{decode_gbk_rstrip, decode_gbk_strip_nul};
 
 /// 按 UTF-8 解码（无效字节替换为 U+FFFD，与 Python `errors="replace"` 一致）。
 pub fn decode_utf8(bytes: &[u8]) -> String {
@@ -111,7 +89,7 @@ mod tests {
     fn gbk_decode_strips_nul() {
         // "深圳" 的 GBK 编码
         let raw = [0xC9u8, 0xEE, 0xDB, 0xDA, 0x00];
-        assert_eq!(decode_gbk_rstrip_nul(&raw), "深圳");
+        assert_eq!(decode_gbk_rstrip(&raw), "深圳");
         assert_eq!(decode_gbk_strip_nul(&raw), "深圳");
     }
 
@@ -120,7 +98,7 @@ mod tests {
         // "深" 的 GBK 编码
         let raw = [0x00u8, 0xC9, 0xEE, 0x00];
         assert_eq!(decode_gbk_strip_nul(&raw), "深");
-        assert_eq!(decode_gbk_rstrip_nul(&raw), "\u{0}深");
+        assert_eq!(decode_gbk_rstrip(&raw), "\u{0}深");
     }
 
     #[test]

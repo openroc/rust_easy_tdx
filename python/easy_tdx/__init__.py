@@ -1,4 +1,11 @@
-from . import _core  # noqa: F401  （先加载扩展模块，子包再 `from .. import _core`）
+try:
+    from . import _core  # noqa: F401
+except ImportError as exc:  # pragma: no cover - 未编译扩展时的可读错误
+    raise ImportError(
+        "easy_tdx 需要 Rust 扩展 easy_tdx._core，"
+        "请先执行 `maturin develop` 或安装已编译的 wheel。"
+    ) from exc
+# （先加载扩展模块，子包再 `from .. import _core`）
 from .client import (
     TdxClient,
     bars_df_from_bytes,
@@ -54,6 +61,7 @@ from .exceptions import (
     TdxDecodeError,
     TdxError,
     TdxFileNotFoundError,
+    TdxIOError,
     TdxOfflineError,
 )
 from .mac import (
@@ -114,6 +122,7 @@ __all__ = [
     "TdxCommandError",
     "TdxFileNotFoundError",
     "TdxOfflineError",
+    "TdxIOError",
     "quotes_from_bytes",
     "quotes_df_from_bytes",
     "count_from_bytes",

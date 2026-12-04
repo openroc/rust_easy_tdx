@@ -1,7 +1,8 @@
 use std::env;
 use std::fs;
-use std::io;
+use std::io::{self, Write};
 use std::path::PathBuf;
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use serde_json::{Map, Value};
@@ -95,14 +96,17 @@ pub const FALLBACK_PORT: u16 = 7709;
 pub const FALLBACK_TIMEOUT_SECS: f64 = 15.0;
 
 /// 配置文件目录：环境变量 `EASY_TDX_CONFIG_DIR`，默认 `~/.easy_tdx`。
+///
+/// `HOME` / `USERPROFILE` 都缺失时（例如精简的容器环境）退回到系统临时目录，
+/// 避免把配置文件写进当前工作目录。
 pub fn config_dir() -> PathBuf {
     if let Some(dir) = env_str("EASY_TDX_CONFIG_DIR") {
         return PathBuf::from(dir);
     }
-    let home = env::var("HOME")
-        .or_else(|_| env::var("USERPROFILE"))
-        .unwrap_or_else(|_| ".".to_string());
-    PathBuf::from(home).join(".easy_tdx")
+    match env::var("HOME").or_else(|_| env::var("USERPROFILE")) {
+        Ok(home) if !home.trim().is_empty() => PathBuf::from(home).join(".easy_tdx"),
+        _ => env::temp_dir().join(".easy_tdx"),
+    }
 }
 
 /// 配置文件路径：`~/.easy_tdx/config.json`。
@@ -111,12 +115,18 @@ pub fn config_file() -> PathBuf {
 }
 
 fn load() -> Map<String, Value> {
-    let Ok(text) = fs::read_to_string(config_file()) else {
+    let path = config_file();
+    let Ok(text) = fs::read_to_string(&path) else {
         return Map::new();
     };
     match serde_json::from_str::<Value>(&text) {
         Ok(Value::Object(map)) => map,
-        _ => Map::new(),
+        _ => {
+            // 配置文件损坏：先备份一份，避免下次保存直接覆盖用户数据。
+            let backup = path.with_file_name("config.json.corrupt");
+            let _ = fs::copy(&path, &backup);
+            Map::new()
+        }
     }
 }
 
@@ -236,6 +246,9 @@ pub fn get_best_mac_ex_host() -> String {
 }
 
 /// 端口。优先级：环境变量 > config.json > 内嵌默认值。
+///
+/// 超出 `u16` 范围的配置值（例如 `65536`）会被忽略并回退到默认值，
+/// 避免被静默截断成错误端口。
 pub fn get_port() -> u16 {
     if let Some(port) = env_str("EASY_TDX_PORT").and_then(|v| v.parse::<u16>().ok()) {
         return port;
@@ -243,7 +256,7 @@ pub fn get_port() -> u16 {
     let cfg = load();
     cfg.get("port")
         .and_then(Value::as_u64)
-        .map(|p| p as u16)
+        .and_then(|p| u16::try_from(p).ok())
         .unwrap_or(FALLBACK_PORT)
 }
 
@@ -318,16 +331,33 @@ pub fn save_best_mac_ex_host(host: &str) -> io::Result<()> {
     save_config(cfg)
 }
 
-/// 原子写入配置文件（先写临时文件再改名）。
+/// 原子写入配置文件（先写临时文件、落盘后再改名）。
+///
+/// 临时文件名带进程号与自增序号，避免多进程 / 多线程同时写配置时互相覆盖；
+/// 写完后 `sync_all` 保证内容真正落盘，再原子改名。
 fn save_config(cfg: Map<String, Value>) -> io::Result<()> {
+    static SEQ: AtomicU64 = AtomicU64::new(0);
     let dir = config_dir();
     fs::create_dir_all(&dir)?;
     let path = config_file();
-    let tmp = path.with_extension("tmp");
+    let seq = SEQ.fetch_add(1, Ordering::Relaxed);
+    let tmp = dir.join(format!("config.{}.{}.tmp", std::process::id(), seq));
     let text = serde_json::to_string_pretty(&Value::Object(cfg))
         .map_err(|e| io::Error::new(io::ErrorKind::InvalidData, e))?;
-    fs::write(&tmp, text)?;
-    fs::rename(&tmp, &path)?;
+    let write_result = (|| -> io::Result<()> {
+        let mut file = fs::File::create(&tmp)?;
+        file.write_all(text.as_bytes())?;
+        file.sync_all()?;
+        Ok(())
+    })();
+    if let Err(err) = write_result {
+        let _ = fs::remove_file(&tmp);
+        return Err(err);
+    }
+    if let Err(err) = fs::rename(&tmp, &path) {
+        let _ = fs::remove_file(&tmp);
+        return Err(err);
+    }
     Ok(())
 }
 
@@ -341,7 +371,7 @@ pub fn use_setup_cmd3() -> bool {
         .unwrap_or(false)
 }
 
-/// 当前 UTC 时间（ISO 8601，秒精度）。
+/// 当前 UTC 时间（ISO 8601，秒精度，带 `Z` 后缀表示 UTC）。
 fn now_iso8601() -> String {
     let secs = SystemTime::now()
         .duration_since(UNIX_EPOCH)
@@ -351,7 +381,7 @@ fn now_iso8601() -> String {
     let rem = secs % 86_400;
     let (year, month, day) = civil_from_days(days);
     format!(
-        "{year:04}-{month:02}-{day:02}T{:02}:{:02}:{:02}",
+        "{year:04}-{month:02}-{day:02}T{:02}:{:02}:{:02}Z",
         rem / 3600,
         (rem % 3600) / 60,
         rem % 60

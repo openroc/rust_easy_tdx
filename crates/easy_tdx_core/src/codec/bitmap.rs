@@ -5,7 +5,12 @@
 //!
 //! 位图布局（20 字节）：
 //!   字节 0..16  — 字段位图（位 0..127）
-//!   字节 16..20 — 控制区（位 128..159）：盘口深度 / 排除位 / 日内涨幅 / 控制字节
+//!   字节 16..20 — 控制区（盘口深度 / 排除位 / 日内涨幅 / 控制字节）
+//!
+//! 字段位图只有 16 字节，所以只能表示位号 0..=127 的字段；
+//! 位号 >= 128 的字段（如 `BID3_PRICE`）无法用字段位图表示，
+//! 参考实现会直接抛 `OverflowError`。本实现在选择字段时就报错（见
+//! [`FieldSelection::validate`]），避免静默丢字段或把字段位误写进控制区。
 
 /// MAC 字段位定义（位号 -> 名称/格式/说明）。
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -1032,13 +1037,25 @@ impl FieldSelection {
     }
 
     /// 已选字段位。
-    pub fn bits(&self) -> &[u8] {
-        &self.bits
+    /// 已选字段位号（升序、去重）。
+    pub fn bits(&self) -> Vec<u8> {
+        let mut bits = self.bits.clone();
+        bits.sort_unstable();
+        bits.dedup();
+        bits
     }
 
     /// 是否是调试全字段模式。
     pub fn is_debug(&self) -> bool {
         self.debug
+    }
+
+    /// 校验字段选择是否可表示。
+    ///
+    /// 字段位图只有 16 字节，位号 >= 128 的字段无法由位图表示；
+    /// 参考实现会在这种情况下抛 `OverflowError`。
+    pub fn validate(&self) -> crate::error::Result<()> {
+        validate_field_bits(&self.bits)
     }
 
     /// 生成 20 字节请求位图。
@@ -1050,26 +1067,37 @@ impl FieldSelection {
     }
 }
 
+/// 字段位图可以表示的最大位号（128 起的位图无法表示）。
+pub const MAX_FIELD_BIT: u8 = 127;
+
 /// 将字段位选择转换为 20 字节请求位图：16 字节字段位 + 4 字节控制区。
 ///
-/// 位 0..127 落在前 16 字节；位 128..159 落在后 4 字节控制区（与
-/// `exclude_flags` 按位或）。
+/// 位 0..=127 落在前 16 字节；控制区只用于 `exclude_flags`（盘口深度 / 排除位 / 日内涨幅 / 控制字节）。
 ///
-/// > 注：Python 参考实现把整张位图塞进 `int.to_bytes(16, "little")`，
-/// > 位号 >= 128 时会抛 `OverflowError`（如 `BOARD_STATS` / `HANDICAP` / `ALL`）。
-/// > Rust 版本改为放进 4 字节控制区，使这些预设可用。
+/// 位号 >= 128 的字段不会被写入任何区域（参考实现在这种情况下会抛
+/// `OverflowError`），请先用 [`FieldSelection::validate`] 做校验。
 pub fn build_bitmap(bits: &[u8], exclude_flags: u32) -> Vec<u8> {
     let mut out = vec![0u8; 20];
-    let mut ctrl = exclude_flags;
     for &bit in bits {
-        match bit {
-            0..=127 => out[bit as usize / 8] |= 1 << (bit % 8),
-            128..=159 => ctrl |= 1 << (bit - 128),
-            _ => {}
+        if bit > MAX_FIELD_BIT {
+            continue;
+        }
+        out[bit as usize / 8] |= 1 << (bit % 8);
+    }
+    out[16..20].copy_from_slice(&exclude_flags.to_le_bytes());
+    out
+}
+
+/// 校验字段位号是否能由 16 字节字段位图表示。
+pub fn validate_field_bits(bits: &[u8]) -> crate::error::Result<()> {
+    for &bit in bits {
+        if bit > MAX_FIELD_BIT {
+            return Err(crate::error::TdxError::InvalidArgument(format!(
+                "MAC 字段位 {bit} 超出位图可表示范围（0..={MAX_FIELD_BIT}）"
+            )));
         }
     }
-    out[16..20].copy_from_slice(&ctrl.to_le_bytes());
-    out
+    Ok(())
 }
 
 /// 构建 4 字节控制区。
@@ -1201,14 +1229,21 @@ mod tests {
     }
 
     #[test]
-    fn control_area_holds_high_bits_and_exclude_flags() {
-        // 位 128..159 落在控制区
+    fn control_area_only_holds_exclude_flags() {
+        // 位 >= 128 不会被写进控制区（否则会污染 exclude_flags）
         let bm = build_bitmap(&[128, 130], 0);
         assert_eq!(bm[0], 0);
-        assert_eq!(bm[16], 0b0000_0101);
-        // exclude_flags 与高位按位或
+        assert_eq!(&bm[16..20], &[0, 0, 0, 0]);
+        // exclude_flags 原样写入控制区
         let bm = build_bitmap(&[128], 0x0000_0002);
-        assert_eq!(bm[16], 0b0000_0011);
+        assert_eq!(&bm[16..20], &[0b0000_0010, 0, 0, 0]);
+    }
+
+    #[test]
+    fn high_field_bits_are_rejected() {
+        assert!(validate_field_bits(&[0, 127]).is_ok());
+        let err = validate_field_bits(&[128]).unwrap_err();
+        assert!(err.to_string().contains("128"));
     }
 
     #[test]
@@ -1277,9 +1312,9 @@ mod tests {
     #[test]
     fn field_selection_merges_presets_and_bits() {
         let sel = FieldSelection::from_preset(PresetField::Basic).add_bit(7);
-        assert_eq!(sel.bits(), &[1, 2, 3, 4, 0, 5, 7]);
+        assert_eq!(sel.bits(), vec![0, 1, 2, 3, 4, 5, 7]);
         let sel = FieldSelection::from_preset(PresetField::Basic).add_preset(PresetField::Volume);
-        assert_eq!(sel.bits(), &[1, 2, 3, 4, 0, 5, 7, 27, 6]);
+        assert_eq!(sel.bits(), vec![0, 1, 2, 3, 4, 5, 6, 7, 27]);
     }
 
     #[test]

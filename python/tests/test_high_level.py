@@ -1,5 +1,6 @@
 """高层 API 测试（文件解析、涨跌幅规则、资金流统计、缓存）。"""
 
+import os
 import struct
 import tempfile
 import unittest
@@ -281,14 +282,15 @@ class DataFrameBuilderTest(unittest.TestCase):
 class CacheTest(unittest.TestCase):
     def test_security_list_cache_roundtrip(self):
         with tempfile.TemporaryDirectory() as tmp:
-            with mock.patch.object(_cache, "CACHE_DIR", Path(tmp)):
+            # 缓存目录跟随 EASY_TDX_CONFIG_DIR（与 Rust 配置目录保持一致）。
+            with mock.patch.dict(os.environ, {"EASY_TDX_CONFIG_DIR": tmp}):
                 stocks = [{"market": 1, "code": "600000", "name": "浦发银行"}]
                 _cache.save_security_list_cache(stocks)
                 self.assertEqual(_cache.load_security_list_cache(), stocks)
 
     def test_cache_missing_returns_none(self):
         with tempfile.TemporaryDirectory() as tmp:
-            with mock.patch.object(_cache, "CACHE_DIR", Path(tmp)):
+            with mock.patch.dict(os.environ, {"EASY_TDX_CONFIG_DIR": tmp}):
                 self.assertIsNone(_cache.load_security_list_cache())
 
 

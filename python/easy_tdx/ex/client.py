@@ -106,16 +106,6 @@ def _quotes_to_df(result: list[dict[str, Any]]) -> pd.DataFrame:
     return pd.DataFrame(rows) if rows else pd.DataFrame()
 
 
-def _to_date(value: Any) -> date | None:
-    """date / YYYYMMDD / None → date。"""
-    if value is None:
-        return None
-    if isinstance(value, date):
-        return value
-    ymd = int(value)
-    return date(ymd // 10000, (ymd % 10000) // 100, ymd % 100)
-
-
 class ExTdxClient:
     """同步扩展行情客户端（期货、港股、外股等，端口 7727）。
 

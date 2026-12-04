@@ -49,11 +49,7 @@ from .models import (
     UnusualItem,
 )
 
-try:
-    from .. import _core
-except ImportError:  # pragma: no cover - 允许纯 Python 环境导入
-    _core = None
-
+from .. import _core
 __all__ = ["MacClient"]
 
 _KLINE_PAGE_SIZE = 700
@@ -66,15 +62,10 @@ _DEFAULT_GOODS_COUNT = 600
 # 传给 Rust 层表示“调试全字段”的哨兵位号。
 _DEBUG_FIELDS_SENTINEL = 0xFFFFFFFF
 
+# XDXR 缓存最大条数（超过后淘汰最旧条目）。
+_XDXR_CACHE_MAX_ENTRIES = 64
+
 _logger = logging.getLogger(__name__)
-
-
-def _require_core() -> Any:
-    if _core is None:
-        raise RuntimeError(
-            "Rust extension easy_tdx._core is not installed. Build with maturin."
-        )
-    return _core
 
 
 # =========================================================================== #
@@ -231,7 +222,7 @@ class MacClient:
             heartbeat_interval: 心跳间隔秒数，0 表示关闭。
             strict_host: 只使用指定主机，不做故障转移。
         """
-        self._inner = _require_core().MacClient(
+        self._inner = _core.MacClient(
             host,
             port,
             timeout,
@@ -244,6 +235,8 @@ class MacClient:
         self._timeout = timeout
         # XDXR（除权除息）记录缓存：(market, code) -> DataFrame。
         # 仅在服务端 QFQ 返回异常（负价）时用于本地前复权重算。
+        # 缓存上限：一次进程内可能拉取大量标的的 XDXR，
+        # 不限制会让内存无界增长（超过上限时淘汰最旧的一条）。
         self._xdxr_cache: dict[tuple[int, str], pd.DataFrame] = {}
 
     # ------------------------------------------------------------------ #
@@ -261,7 +254,7 @@ class MacClient:
         heartbeat_interval: float = 15.0,
     ) -> "MacClient":
         """测量所有 MAC 服务器延迟，选最低延迟的建立客户端。自动保存最佳主机。"""
-        core = _require_core()
+        core = _core
         if hosts is None:
             hosts = core.get_mac_hosts()
         if port is None:
@@ -280,7 +273,7 @@ class MacClient:
         timeout: float = 5.0,
     ) -> list[tuple[str, float]]:
         """测量多台 MAC 服务器延迟，返回按延迟排序的 (host, seconds) 列表。"""
-        core = _require_core()
+        core = _core
         if hosts is None:
             hosts = core.get_mac_hosts()
         if port is None:
@@ -456,7 +449,9 @@ class MacClient:
             from ..client import TdxClient
             from ..models.enums import Market
 
-            with TdxClient.from_best_host() as tc:
+            # 直接连配置里的最佳主机：from_best_host() 会先并发测速全部节点，
+            # 在 QFQ 重算场景下会变成“每只股票一次全节点测速”的请求风暴。
+            with TdxClient(host=_core.get_best_host()) as tc:
                 xd = tc.get_xdxr_info(Market(market), code)
         except Exception as exc:  # noqa: BLE001 - 降级，不中断 kline 获取
             _logger.warning(
@@ -468,6 +463,9 @@ class MacClient:
             return None
         if xd is None or xd.empty:
             return None
+        if len(self._xdxr_cache) >= _XDXR_CACHE_MAX_ENTRIES:
+            # dict 保持插入顺序，淘汰最旧的一条。
+            self._xdxr_cache.pop(next(iter(self._xdxr_cache)))
         self._xdxr_cache[key] = xd
         return xd
 

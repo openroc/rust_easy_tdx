@@ -667,10 +667,29 @@ class FieldSelection:
         return f"FieldSelection([{', '.join(names)}])"
 
 
+def _lookup_field(name: str) -> "PresetField | FieldBit":
+    """按名字查找预设或单个字段位（大小写不敏感）。"""
+    key = name.strip().upper()
+    try:
+        return PresetField[key]
+    except KeyError:
+        pass
+    try:
+        return FieldBit[key]
+    except KeyError:
+        raise ValueError(f"未知的字段预设: {name!r}") from None
+
+
 def normalize_fields(fields: "Fields") -> FieldSelection:
-    """将任意字段选择形式归一化为 FieldSelection。"""
+    """将任意字段选择形式归一化为 FieldSelection。
+
+    除了 ``PresetField`` / ``FieldBit`` / ``FieldSelection`` 之外，还可以传字符串（如
+    ``"BASIC"`` / ``"common"``），按名字大小写不敏感匹配预设或单个字段位。
+    """
     if fields is None:
         return FieldSelection()
+    if isinstance(fields, str):
+        return FieldSelection(_lookup_field(fields))
     if isinstance(fields, FieldSelection):
         return fields
     if isinstance(fields, PresetField):

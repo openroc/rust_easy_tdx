@@ -60,30 +60,24 @@ impl MacClient {
             known_hosts: known_hosts.clone(),
             failover,
         };
-        match TdxConnection::connect(host, port, timeout) {
-            Ok(conn) => {
-                client.conn = Some(conn);
+        if let Err(err) = client.connect() {
+            if !failover {
+                return Err(err);
             }
-            Err(err) => {
-                if !failover {
-                    return Err(err);
-                }
-                let mut connected = false;
-                for candidate in &known_hosts {
-                    if candidate == host {
-                        continue;
+            // 候选节点并行探测：串行尝试最坏要等 N × 超时。
+            let mut last_err = err;
+            for (candidate, _) in rank_candidates(&known_hosts, port, timeout, host) {
+                client.host = candidate;
+                match client.connect() {
+                    Ok(()) => {
+                        client.start_heartbeat();
+                        return Ok(client);
                     }
-                    if let Ok(conn) = TdxConnection::connect(candidate, port, timeout) {
-                        client.host = candidate.clone();
-                        client.conn = Some(conn);
-                        connected = true;
-                        break;
-                    }
-                }
-                if !connected {
-                    return Err(err);
+                    Err(e) => last_err = e,
                 }
             }
+            client.close();
+            return Err(last_err);
         }
         client.start_heartbeat();
         Ok(client)
@@ -215,11 +209,19 @@ impl MacClient {
             self.connect()?;
         }
 
-        let result = self.conn.as_ref().expect("刚完成连接").execute(cmd);
+        let result = self
+            .conn
+            .as_ref()
+            .ok_or_else(|| TdxError::Connection("未连接".to_string()))?
+            .execute(cmd);
         match result {
             Ok(value) => Ok(value),
             Err(err) => {
                 if !self.auto_reconnect || !is_retryable(&err) {
+                    // 连接已损坏时清理掉，避免下一次调用复用半死的连接。
+                    if is_retryable(&err) {
+                        self.close();
+                    }
                     return Err(err);
                 }
                 self.retry_with_reconnect(cmd)
@@ -237,34 +239,59 @@ impl MacClient {
                 last_err = Some(err);
                 continue;
             }
-            let result = self.conn.as_ref().expect("刚完成连接").execute(cmd);
+            let result = self
+                .conn
+                .as_ref()
+                .ok_or_else(|| TdxError::Connection("未连接".to_string()))?
+                .execute(cmd);
             match result {
                 Ok(value) => return Ok(value),
                 Err(err) => last_err = Some(err),
             }
         }
+        // 全部重试失败：清理连接，交给调用方处理错误。
+        self.close();
         Err(last_err.unwrap_or_else(|| TdxError::Connection("重连失败".to_string())))
     }
 
-    /// 重新建立连接：先试当前主机，失败则轮换候选主机。
+    /// 重新建立连接：先试当前主机，失败则并行探测候选主机并连接其中最快的一个。
+    ///
+    /// 全部候选都失败时恢复原主机，并返回**最后一个**错误。
     fn reconnect(&mut self) -> Result<()> {
+        let original_host = self.host.clone();
         if let Err(err) = self.connect() {
             if !self.failover {
                 return Err(err);
             }
-            for host in self.known_hosts.clone() {
-                if host == self.host {
-                    continue;
-                }
-                self.host = host.clone();
-                if self.connect().is_ok() {
-                    return Ok(());
+            let mut last_err = err;
+            for (candidate, _) in
+                rank_candidates(&self.known_hosts, MAC_PORT, self.timeout, &original_host)
+            {
+                self.host = candidate;
+                match self.connect() {
+                    Ok(()) => return Ok(()),
+                    Err(e) => last_err = e,
                 }
             }
-            return Err(err);
+            self.host = original_host;
+            self.close();
+            return Err(last_err);
         }
         Ok(())
     }
+}
+
+/// 并行探测候选节点，按延迟升序返回（排除 `exclude` 指定的主机）。
+fn rank_candidates(hosts: &[String], port: u16, timeout: f64, exclude: &str) -> Vec<(String, f64)> {
+    let candidates: Vec<String> = hosts
+        .iter()
+        .filter(|h| h.as_str() != exclude)
+        .cloned()
+        .collect();
+    if candidates.is_empty() {
+        return Vec::new();
+    }
+    ping_all(&candidates, port, timeout)
 }
 
 /// 是否属于"连接类"错误（值得重试）。

@@ -149,10 +149,11 @@ impl Command for GetCompanyInfoContentCmd {
     }
 }
 
+/// 按 Python 的写法解码：先在第一个 NUL 处截断，再按 GBK 解码
+/// （非法字节替换成 `U+FFFD`）。
 fn decode_gbk(bytes: &[u8]) -> String {
     let end = bytes.iter().position(|b| *b == 0).unwrap_or(bytes.len());
-    let (text, _, _) = encoding_rs::GBK.decode(&bytes[..end]);
-    text.to_string()
+    crate::codec::gbk::decode_gbk(&bytes[..end])
 }
 
 fn read_u16(body: &[u8], pos: usize) -> Result<u16> {

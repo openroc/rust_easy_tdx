@@ -73,7 +73,7 @@ impl Command for GetHistoryFundFlowCmd {
                 break;
             }
 
-            let raw_date = read_u32(body, pos);
+            let raw_date = read_u32(body, pos)?;
             let year = (raw_date / 10000) as i32;
             let month = (raw_date / 100) % 100;
             let day = raw_date % 100;
@@ -84,14 +84,14 @@ impl Command for GetHistoryFundFlowCmd {
                 year,
                 month,
                 day,
-                super_in: decode_volume(word(1)),
-                large_in: decode_volume(word(2)),
-                medium_in: decode_volume(word(3)),
-                small_in: decode_volume(word(4)),
-                super_out: decode_volume(word(5)),
-                large_out: decode_volume(word(6)),
-                medium_out: decode_volume(word(7)),
-                small_out: decode_volume(word(8)),
+                super_in: decode_volume(word(1)?),
+                large_in: decode_volume(word(2)?),
+                medium_in: decode_volume(word(3)?),
+                small_in: decode_volume(word(4)?),
+                super_out: decode_volume(word(5)?),
+                large_out: decode_volume(word(6)?),
+                medium_out: decode_volume(word(7)?),
+                small_out: decode_volume(word(8)?),
             });
             pos += 36;
         }
@@ -109,8 +109,13 @@ fn read_u16(body: &[u8], pos: usize) -> Result<u16> {
     Ok(u16::from_le_bytes(bytes))
 }
 
-fn read_u32(body: &[u8], pos: usize) -> u32 {
-    u32::from_le_bytes([body[pos], body[pos + 1], body[pos + 2], body[pos + 3]])
+fn read_u32(body: &[u8], pos: usize) -> Result<u32> {
+    let bytes: [u8; 4] = body
+        .get(pos..pos + 4)
+        .ok_or_else(|| TdxError::Decode("fund_flow: 数据不足".into()))?
+        .try_into()
+        .map_err(|_| TdxError::Decode("fund_flow: 数据不足".into()))?;
+    Ok(u32::from_le_bytes(bytes))
 }
 
 #[cfg(test)]

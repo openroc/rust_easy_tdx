@@ -4,7 +4,7 @@ use crate::error::Result;
 use crate::models::ex::ExMarketInfo;
 
 use super::super::base::Command;
-use super::util::{decode_gbk_rstrip_nul, read_u16};
+use super::util::{decode_gbk_rstrip, read_u16};
 
 /// 获取扩展行情支持的市场列表。
 #[derive(Debug, Clone, Copy, Default)]
@@ -42,8 +42,8 @@ impl Command for GetExMarketsCmd {
             results.push(ExMarketInfo {
                 market,
                 category,
-                name: decode_gbk_rstrip_nul(raw_name),
-                short_name: decode_gbk_rstrip_nul(raw_short_name),
+                name: decode_gbk_rstrip(raw_name),
+                short_name: decode_gbk_rstrip(raw_short_name),
             });
         }
         Ok(results)

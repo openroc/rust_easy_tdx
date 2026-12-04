@@ -8,7 +8,9 @@ use crate::commands::base::Command;
 use crate::error::{Result, TdxError};
 use crate::models::mac::{MacFieldValue, MacQuoteField};
 
-use super::{decode_gbk_strip_null, encode_gbk, pad_nul, parse_field_value, read_u16, read_u32};
+use super::{
+    decode_gbk_ignore_strip_nul, encode_gbk, pad_nul, parse_field_value, read_u16, read_u32,
+};
 
 /// AH_CODE 字段位（值 0x4A），需要按市场补齐位数。
 const AH_CODE_BIT: u8 = 0x4A;
@@ -28,6 +30,17 @@ impl SymbolQuotesCmd {
             return Err(TdxError::InvalidArgument("stocks 不能为空".to_string()));
         }
         let fields = fields.unwrap_or_else(|| FieldSelection::from_preset(PresetField::Common));
+        // 位图只有 16 字节，位号 >= 128 的字段无法表达（参考实现同样会报错）。
+        fields.validate()?;
+        // 帧头长度字段只有 16 位，股票数过多会超出可表示范围。
+        let body_len = 20 + 2 + stocks.len() * 24;
+        if body_len + 2 > crate::codec::mac_frame::MAC_MAX_INNER_LEN {
+            return Err(TdxError::InvalidArgument(format!(
+                "股票数量过多（{}），请分批请求（每次最多 {} 只）",
+                stocks.len(),
+                (crate::codec::mac_frame::MAC_MAX_INNER_LEN - 24) / 24
+            )));
+        }
         let bitmap = fields.build(0);
         Ok(Self {
             stocks,
@@ -104,8 +117,8 @@ impl Command for SymbolQuotesCmd {
 
             results.push(MacQuoteField {
                 market,
-                code: decode_gbk_strip_null(code_raw),
-                name: decode_gbk_strip_null(name_raw),
+                code: decode_gbk_ignore_strip_nul(code_raw),
+                name: decode_gbk_ignore_strip_nul(name_raw),
                 fields,
             });
         }

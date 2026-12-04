@@ -35,10 +35,21 @@ def _core() -> Any:
 HEADER_SIZE = 16
 
 # 模块级别名，供外部 `from easy_tdx.transport.sync import KNOWN_HOSTS` 使用。
-# 在 import 时从配置读取一次；用户修改 config.json 后需重启生效。
-KNOWN_HOSTS = get_known_hosts()
-CALC_HOSTS = get_calc_hosts()
-MAC_HOSTS = get_mac_hosts()
+# 不在 import 时写入快照（否则用户修改 config.json 后需重启生效），
+# 而是通过模块级 `__getattr__`（PEP 562）在每次访问时重新读取。
+_HOST_LISTS = {
+    "KNOWN_HOSTS": get_known_hosts,
+    "CALC_HOSTS": get_calc_hosts,
+    "MAC_HOSTS": get_mac_hosts,
+}
+
+
+def __getattr__(name: str) -> Any:
+    """惰性返回主机列表（保持与配置文件同步）。"""
+    getter = _HOST_LISTS.get(name)
+    if getter is None:
+        raise AttributeError(f"module {__name__!r} has no attribute {name!r}")
+    return getter()
 
 # 握手命令原始字节（连接建立后按序发送并丢弃响应）。
 SETUP_COMMANDS: tuple[bytes, ...] = tuple(_core().setup_commands())

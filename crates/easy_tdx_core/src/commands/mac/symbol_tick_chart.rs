@@ -7,7 +7,7 @@ use crate::commands::base::Command;
 use crate::error::Result;
 use crate::models::mac::{MacDate, MacTick, MacTickChart, MacTime};
 
-use super::{decode_gbk_strip_null, encode_gbk, pad_nul, read_f32, read_u16, read_u32};
+use super::{decode_gbk_ignore_strip_nul, encode_gbk, pad_nul, read_f32, read_u16, read_u32};
 
 const MSG_ID: u16 = 0x122D;
 const CODE_LEN: usize = 22;
@@ -68,7 +68,9 @@ impl Command for SymbolTickChartCmd {
         for i in 0..count {
             let offset = HEADER_SIZE + i as usize * TICK_SIZE;
             if offset + TICK_SIZE > body.len() {
-                break;
+                return Err(crate::error::TdxError::Decode(
+                    "tick_chart tick: 数据不足".into(),
+                ));
             }
             let minutes = read_u16(body, offset, "tick_chart tick")?;
             let price = read_f32(body, offset + 2, "tick_chart tick")?;
@@ -84,7 +86,8 @@ impl Command for SymbolTickChartCmd {
             });
         }
 
-        // 尾部元数据
+        // 尾部元数据（位置由声明的 tick 数量决定，
+        // 上面已保证数据充足，所以 count 与实际解析数一致）
         let tail_offset = HEADER_SIZE + count as usize * TICK_SIZE;
         let name_raw = body
             .get(tail_offset..tail_offset + 44)
@@ -101,8 +104,8 @@ impl Command for SymbolTickChartCmd {
 
         Ok(MacTickChart {
             market,
-            code: decode_gbk_strip_null(code_raw),
-            name: decode_gbk_strip_null(name_raw),
+            code: decode_gbk_ignore_strip_nul(code_raw),
+            name: decode_gbk_ignore_strip_nul(name_raw),
             pre_close,
             open,
             high,

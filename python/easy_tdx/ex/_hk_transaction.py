@@ -98,6 +98,32 @@ def _fetch_batch(
     return client.get_history_transaction_data(market, code, ymd, offset, page_size)
 
 
+def _raw_signature(rec: dict[str, Any]) -> tuple[Any, ...]:
+    """原始逐笔成交记录的内容特征（用于去重）。"""
+    return (
+        rec["hour"],
+        rec["minute"],
+        rec["second"],
+        rec["price"],
+        rec["volume"],
+        rec["zengcang"],
+        rec["nature"],
+    )
+
+
+def _dedup_raw(records: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    """按内容去重，保留首次出现的顺序。"""
+    seen: set[tuple[Any, ...]] = set()
+    result: list[dict[str, Any]] = []
+    for rec in records:
+        sig = _raw_signature(rec)
+        if sig in seen:
+            continue
+        seen.add(sig)
+        result.append(rec)
+    return result
+
+
 def fetch_hk_transactions(
     client: Any,
     market: int,
@@ -109,7 +135,7 @@ def fetch_hk_transactions(
     """获取港股逐笔成交（自动分页）。"""
     ymd = _to_ymd(query_date)
 
-    results: list[HkTransaction] = []
+    raw_records: list[dict[str, Any]] = []
     fetched = 0
     offset = start
     while fetched < count:
@@ -117,12 +143,13 @@ def fetch_hk_transactions(
         batch = _fetch_batch(client, market, code, ymd, offset, page_size)
         if not batch:
             break
-        results.extend(_map_record(r) for r in batch)
+        raw_records.extend(batch)
         fetched += len(batch)
         offset += len(batch)
         if len(batch) < page_size:
             break
-    return results
+    # 服务器翻页越界时会重复返回最后一页，按内容去重。
+    return [_map_record(r) for r in _dedup_raw(raw_records)]
 
 
 def fetch_all_hk_transactions(
@@ -135,14 +162,15 @@ def fetch_all_hk_transactions(
     """获取港股某日**全部**逐笔成交（自动翻页直至末页）。"""
     ymd = _to_ymd(query_date)
 
-    results: list[HkTransaction] = []
+    raw_records: list[dict[str, Any]] = []
     offset = start
     for _ in range(_HK_TRANSACTION_MAX_PAGES):
         batch = _fetch_batch(client, market, code, ymd, offset, _HK_TRANSACTION_PAGE_SIZE)
         if not batch:
             break
-        results.extend(_map_record(r) for r in batch)
+        raw_records.extend(batch)
         offset += len(batch)
         if len(batch) < _HK_TRANSACTION_PAGE_SIZE:
             break
-    return results
+    # 服务器翻页越界时会重复返回最后一页，按内容去重。
+    return [_map_record(r) for r in _dedup_raw(raw_records)]

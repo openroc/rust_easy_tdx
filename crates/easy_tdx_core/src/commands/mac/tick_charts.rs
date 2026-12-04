@@ -7,7 +7,7 @@ use crate::commands::base::Command;
 use crate::error::Result;
 use crate::models::mac::{MacDate, MacMultiTickChart, MacMultiTickDay, MacTick, MacTime};
 
-use super::{decode_gbk_strip_null, encode_gbk, pad_nul, read_f32, read_u16, read_u32};
+use super::{decode_gbk_ignore_strip_nul, encode_gbk, pad_nul, read_f32, read_u16, read_u32};
 
 const MSG_ID: u16 = 0x123E;
 const CODE_LEN: usize = 22;
@@ -85,6 +85,11 @@ impl Command for TickChartsCmd {
         let page_size = read_u16(body, 67, "tick_charts header2")?;
         let total = read_u16(body, 69, "tick_charts header2")?;
 
+        if page_size == 0 {
+            return Err(crate::error::TdxError::Decode(
+                "tick_charts header2: page_size 为 0".into(),
+            ));
+        }
         let max_ticks = body.len().saturating_sub(TICK_OFFSET + TAIL_SIZE) / TICK_SIZE;
         let actual_total = (total as usize).min(max_ticks);
 
@@ -156,8 +161,8 @@ impl Command for TickChartsCmd {
 
         Ok(MacMultiTickChart {
             market,
-            code: decode_gbk_strip_null(code_raw),
-            name: decode_gbk_strip_null(name_raw),
+            code: decode_gbk_ignore_strip_nul(code_raw),
+            name: decode_gbk_ignore_strip_nul(name_raw),
             pre_close,
             open,
             high,

@@ -38,7 +38,7 @@ use easy_tdx_core::models::mac::{
 use easy_tdx_core::models::mac_enums::{
     Adjust, BoardType, Category, ExBoardType, ExMarket, FilterType, Period, SortOrder, SortType,
 };
-use pyo3::exceptions::PyValueError;
+use pyo3::exceptions::{PyRuntimeError, PyValueError};
 use pyo3::prelude::*;
 use pyo3::types::{PyDict, PyModule};
 
@@ -405,6 +405,10 @@ fn parse_fields(bits: Option<Vec<u32>>) -> PyResult<Option<FieldSelection>> {
         }
         selection = selection.add_bit(b as u8);
     }
+    // 字段位图只有 16 字节，位号 >= 128 的字段无法表达。
+    selection
+        .validate()
+        .map_err(|e| PyValueError::new_err(e.to_string()))?;
     Ok(Some(selection))
 }
 
@@ -469,7 +473,9 @@ impl MacClient {
             .map_err(py_err)?;
             self.inner = Some(inner);
         }
-        Ok(self.inner.as_mut().expect("刚创建"))
+        self.inner
+            .as_mut()
+            .ok_or_else(|| PyRuntimeError::new_err("MAC 客户端尚未初始化，请先调用 connect()"))
     }
 
     /// 执行命令（释放 GIL）。

@@ -74,28 +74,27 @@ impl ExTdxClient {
             timeout,
             conn: None,
             auto_reconnect: true,
-            known_hosts,
+            known_hosts: known_hosts.clone(),
             failover,
             mac_ex_mode,
         };
-        match client.connect() {
-            Ok(()) => Ok(client),
-            Err(err) => {
-                if !failover {
-                    return Err(err);
-                }
-                for candidate in client.known_hosts.clone() {
-                    if candidate == client.host {
-                        continue;
-                    }
-                    client.host = candidate;
-                    if client.connect().is_ok() {
-                        return Ok(client);
-                    }
-                }
-                Err(err)
+        if let Err(err) = client.connect() {
+            if !failover {
+                return Err(err);
             }
+            // 候选节点并行探测：串行尝试最坏要等 N × 超时。
+            let mut last_err = err;
+            for (candidate, _) in rank_candidates(&known_hosts, port, timeout, host) {
+                client.host = candidate;
+                match client.connect() {
+                    Ok(()) => return Ok(client),
+                    Err(e) => last_err = e,
+                }
+            }
+            client.close();
+            return Err(last_err);
         }
+        Ok(client)
     }
 
     /// 用默认配置连接（最佳扩展行情主机 / 端口 7727 / 默认超时）。
@@ -141,7 +140,9 @@ impl ExTdxClient {
         let Some((host, _)) = results.first() else {
             return Err(TdxError::Connection("没有可用的扩展行情节点".to_string()));
         };
-        let _ = save_best_ex_host(host);
+        if let Err(e) = save_best_ex_host(host) {
+            eprintln!("警告: 保存最佳扩展行情主机失败: {e}");
+        }
         Self::new(host, DEFAULT_EX_PORT, get_timeout())
     }
 
@@ -152,7 +153,9 @@ impl ExTdxClient {
         let Some((host, _)) = results.first() else {
             return Err(TdxError::Connection("没有可用的 MAC EX 节点".to_string()));
         };
-        let _ = save_best_mac_ex_host(host);
+        if let Err(e) = save_best_mac_ex_host(host) {
+            eprintln!("警告: 保存最佳 MAC EX 主机失败: {e}");
+        }
         Self::new_mac(host, DEFAULT_EX_PORT, get_timeout())
     }
 
@@ -220,11 +223,19 @@ impl ExTdxClient {
             self.connect()?;
         }
 
-        let result = self.conn.as_ref().expect("刚完成连接").execute(cmd);
+        let result = self
+            .conn
+            .as_ref()
+            .ok_or_else(|| TdxError::Connection("未连接".to_string()))?
+            .execute(cmd);
         match result {
             Ok(value) => Ok(value),
             Err(err) => {
                 if !self.auto_reconnect || !is_retryable(&err) {
+                    // 连接已损坏时清理掉，避免下一次调用复用半死的连接。
+                    if is_retryable(&err) {
+                        self.close();
+                    }
                     return Err(err);
                 }
                 self.retry_with_reconnect(cmd)
@@ -242,34 +253,59 @@ impl ExTdxClient {
                 last_err = Some(err);
                 continue;
             }
-            let result = self.conn.as_ref().expect("刚完成连接").execute(cmd);
+            let result = self
+                .conn
+                .as_ref()
+                .ok_or_else(|| TdxError::Connection("未连接".to_string()))?
+                .execute(cmd);
             match result {
                 Ok(value) => return Ok(value),
                 Err(err) => last_err = Some(err),
             }
         }
+        // 全部重试失败：清理连接，交给调用方处理错误。
+        self.close();
         Err(last_err.unwrap_or_else(|| TdxError::Connection("重连失败".to_string())))
     }
 
-    /// 重新建立连接：先试当前主机，失败则轮换候选主机。
+    /// 重新建立连接：先试当前主机，失败则并行探测候选主机并连接其中最快的一个。
+    ///
+    /// 全部候选都失败时恢复原主机，并返回**最后一个**错误。
     fn reconnect(&mut self) -> Result<()> {
+        let original_host = self.host.clone();
         if let Err(err) = self.connect() {
             if !self.failover {
                 return Err(err);
             }
-            for host in self.known_hosts.clone() {
-                if host == self.host {
-                    continue;
-                }
-                self.host = host.clone();
-                if self.connect().is_ok() {
-                    return Ok(());
+            let mut last_err = err;
+            for (candidate, _) in
+                rank_candidates(&self.known_hosts, self.port, self.timeout, &original_host)
+            {
+                self.host = candidate;
+                match self.connect() {
+                    Ok(()) => return Ok(()),
+                    Err(e) => last_err = e,
                 }
             }
-            return Err(err);
+            self.host = original_host;
+            self.close();
+            return Err(last_err);
         }
         Ok(())
     }
+}
+
+/// 并行探测候选节点，按延迟升序返回（排除 `exclude` 指定的主机）。
+fn rank_candidates(hosts: &[String], port: u16, timeout: f64, exclude: &str) -> Vec<(String, f64)> {
+    let candidates: Vec<String> = hosts
+        .iter()
+        .filter(|h| h.as_str() != exclude)
+        .cloned()
+        .collect();
+    if candidates.is_empty() {
+        return Vec::new();
+    }
+    ping_ex_all(Some(&candidates), port, timeout)
 }
 
 /// 候选节点列表（按协议模式选择）。

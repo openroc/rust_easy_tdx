@@ -65,7 +65,7 @@ impl Command for BoardMembersQuotesCmd {
         body.push(0);
 
         // 16 字节字段位图
-        let bitmap = build_bitmap(self.fields.bits(), 0);
+        let bitmap = build_bitmap(&self.fields.bits(), 0);
         body.extend_from_slice(&bitmap[..16]);
 
         // 4 字节控制区: byte0=盘口, byte1=排除位, byte2=日内, byte3=控制(CTRL_EXTENDED=1)
@@ -99,7 +99,9 @@ impl Command for BoardMembersQuotesCmd {
         for i in 0..row_count {
             let row_start = 26 + i as usize * row_len;
             if row_start + 68 > body.len() {
-                break;
+                return Err(crate::error::TdxError::Decode(
+                    "board_members row: 数据不足".into(),
+                ));
             }
             let market = read_u16(body, row_start, "board_members row")?;
             let code_raw = &body[row_start + 2..row_start + 24];

@@ -23,7 +23,8 @@ use easy_tdx_core::models::timeseries::{MinuteBar, TransactionRecord};
 use pyo3::create_exception;
 use pyo3::exceptions::{PyOSError, PyValueError};
 use pyo3::prelude::*;
-use pyo3::types::PyDict;
+use pyo3::sync::GILOnceCell;
+use pyo3::types::{PyDict, PyType};
 
 mod ex;
 mod mac;
@@ -50,6 +51,28 @@ create_exception!(
     "离线数据读取失败（路径未配置、文件格式错误等）"
 );
 
+/// IO 错误的异常类（同时继承 `TdxError` 与 `OSError`）。
+///
+/// 参考实现里配置写入失败会直接抛 `OSError`，这里保留了 `OSError`
+/// 的兼容性，同时又是 `TdxError` 的子类，以便 `except TdxError` 也能捕获。
+fn io_error_class(py: Python<'_>) -> PyResult<Bound<'_, PyType>> {
+    static CLASS: GILOnceCell<Py<PyType>> = GILOnceCell::new();
+    let class = CLASS.get_or_try_init(py, || {
+        let builtins = py.import("builtins")?;
+        let os_error = builtins.getattr("OSError")?;
+        let namespace = PyDict::new(py);
+        namespace.set_item("__module__", "easy_tdx._core")?;
+        namespace.set_item("__doc__", "IO 错误（配置文件读写失败等）")?;
+        let cls = builtins.getattr("type")?.call1((
+            "TdxIOError",
+            (py.get_type::<TdxError>(), os_error),
+            namespace,
+        ))?;
+        Ok::<Py<PyType>, PyErr>(cls.downcast_into::<PyType>()?.unbind())
+    })?;
+    Ok(class.bind(py).clone())
+}
+
 /// 把 Rust 侧错误映射为对应的 Python 异常类型。
 pub(crate) fn py_err(e: CoreError) -> PyErr {
     match e {
@@ -57,7 +80,13 @@ pub(crate) fn py_err(e: CoreError) -> PyErr {
         CoreError::Decode(msg) => TdxDecodeError::new_err(msg),
         CoreError::Command(msg) => TdxCommandError::new_err(msg),
         CoreError::InvalidArgument(msg) => PyValueError::new_err(msg),
-        CoreError::Io(e) => PyOSError::new_err(e.to_string()),
+        CoreError::Io(e) => {
+            let msg = e.to_string();
+            Python::with_gil(|py| match io_error_class(py) {
+                Ok(class) => PyErr::from_type(class, (msg,)),
+                Err(_) => PyOSError::new_err(msg),
+            })
+        }
     }
 }
 
@@ -770,7 +799,7 @@ fn setup_commands() -> Vec<Vec<u8>> {
 /// 保存最佳主机到配置文件（`~/.easy_tdx/config.json`）。
 #[pyfunction]
 fn save_best_host(host: String) -> PyResult<()> {
-    easy_tdx_core::config::save_best_host(&host).map_err(|e| PyOSError::new_err(e.to_string()))
+    easy_tdx_core::config::save_best_host(&host).map_err(|e| py_err(CoreError::Io(e)))
 }
 
 /// 当前最佳主机（环境变量 > 配置文件 > 内嵌默认值）。
@@ -836,14 +865,13 @@ fn get_best_mac_ex_host() -> String {
 /// 保存最佳扩展行情节点。
 #[pyfunction]
 fn save_best_ex_host(host: String) -> PyResult<()> {
-    easy_tdx_core::config::save_best_ex_host(&host).map_err(|e| PyOSError::new_err(e.to_string()))
+    easy_tdx_core::config::save_best_ex_host(&host).map_err(|e| py_err(CoreError::Io(e)))
 }
 
 /// 保存最佳 MAC EX 节点。
 #[pyfunction]
 fn save_best_mac_ex_host(host: String) -> PyResult<()> {
-    easy_tdx_core::config::save_best_mac_ex_host(&host)
-        .map_err(|e| PyOSError::new_err(e.to_string()))
+    easy_tdx_core::config::save_best_mac_ex_host(&host).map_err(|e| py_err(CoreError::Io(e)))
 }
 
 /// 并发测速候选节点，按延迟升序返回 `(host, latency)`。
@@ -901,6 +929,7 @@ fn _core(m: &Bound<'_, PyModule>) -> PyResult<()> {
         m.py().get_type::<TdxFileNotFoundError>(),
     )?;
     m.add("TdxOfflineError", m.py().get_type::<TdxOfflineError>())?;
+    m.add("TdxIOError", io_error_class(m.py())?)?;
     m.add_class::<PyTdxClient>()?;
     m.add_function(wrap_pyfunction!(parse_security_quotes, m)?)?;
     m.add_function(wrap_pyfunction!(parse_security_bars, m)?)?;

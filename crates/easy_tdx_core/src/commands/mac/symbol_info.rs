@@ -7,7 +7,7 @@ use crate::commands::base::Command;
 use crate::error::Result;
 use crate::models::mac::{MacDateTime, MacSymbolInfo};
 
-use super::{decode_gbk_strip_null, encode_gbk, pad_nul, read_f32, read_u16, read_u32};
+use super::{decode_gbk_ignore_strip_nul, encode_gbk, pad_nul, read_f32, read_u16, read_u32};
 
 const MSG_ID: u16 = 0x122A;
 const CODE_LEN: usize = 22;
@@ -88,8 +88,8 @@ impl Command for SymbolInfoCmd {
 
         Ok(MacSymbolInfo {
             market,
-            code: decode_gbk_strip_null(code_raw),
-            name: decode_gbk_strip_null(name_raw),
+            code: decode_gbk_ignore_strip_nul(code_raw),
+            name: decode_gbk_ignore_strip_nul(name_raw),
             time: Some(dt),
             activity,
             pre_close,
