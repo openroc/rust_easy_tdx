@@ -379,9 +379,20 @@ pip install dist/easy_tdx-*.whl
 工作区根目录的 `Cargo.toml` 是 virtual manifest，因此 `pyproject.toml` 里必须显式
 指定 `manifest-path = "crates/easy_tdx_py/Cargo.toml"`。
 
+前置条件：
+
+- Rust 工具链（`rustup`，或 Homebrew 的 `rust`）；
+- **Python 3.10 – 3.13**：扩展模块用 PyO3 0.24 构建，它的构建脚本最高只支持
+  3.13；用 3.14 会直接失败，报
+  `the configured Python interpreter version (3.14) is newer than PyO3's maximum supported version`；
+- Wheel 是**按当前平台构建**的：Windows 得到 `win_amd64.whl`，macOS 得到
+  `macosx_<x>_<y>_<arch>.whl`（在 Apple Silicon 上构建就是 arm64），Linux 得到
+  `linux_<arch>` 标签。要分发到别的平台/架构，就在那台机器上各构建一次
+  （或用 `maturin build --target aarch64-apple-darwin` 指定 target）。
+
 Wheel 内含：
 
-- `easy_tdx/_core.<abi>.pyd`（Rust 扩展）
+- `easy_tdx/_core.<abi>.pyd`（Rust 扩展，macOS / Linux 上是 `.so`）
 - `easy_tdx/py.typed`（PEP 561 类型标记）
 - 纯 Python 包（`client.py` / `_df.py` / `ex/` / `mac/` / `sina/` / `cninfo/` / …）
 
@@ -389,13 +400,21 @@ Wheel 内含：
 
 ### 本地调试
 
-开发时可以直接把 debug 产物拷进包里（**不是** wheel 的一部分）：
+开发时可以直接把 debug 产物拷进包里（**不是** wheel 的一部分）。扩展模块的后缀
+各平台不同：Windows 是 `.pyd`，macOS / Linux 是 `.so`。
 
-```powershell
+```bash
 cargo build -p easy_tdx_py
-Copy-Item target\debug\_core.dll python\easy_tdx\_core.pyd -Force
-$env:PYTHONPATH = "H:\code\rust-easy-tdx\python"
-python -m unittest discover -s python\tests -v
+
+# Windows
+cp target/debug/_core.dll python/easy_tdx/_core.pyd
+# macOS
+cp target/debug/lib_core.dylib python/easy_tdx/_core.so
+# Linux
+cp target/debug/lib_core.so python/easy_tdx/_core.so
+
+export PYTHONPATH="$PWD/python"      # Windows: $env:PYTHONPATH = "$PWD\python"
+python -m unittest discover -s python/tests -v
 ```
 
 ### CI

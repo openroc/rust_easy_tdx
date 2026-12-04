@@ -8,6 +8,9 @@ license.workspace = true
 name = "_core"
 crate-type = ["cdylib"]
 
+[build-dependencies]
+pyo3-build-config = "0.24"
+
 [dependencies]
 easy_tdx_core = { path = "../easy_tdx_core" }
 pyo3 = { version = "0.24", features = ["extension-module", "experimental-async"] }
