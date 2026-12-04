@@ -12,6 +12,17 @@ use crate::transport::sync::{ping_all, TdxConnection, DEFAULT_HEARTBEAT_INTERVAL
 /// 断线重连的指数退避序列（秒）；与原 Python 实现一致。
 pub const RETRY_DELAYS: [f64; 4] = [0.1, 0.5, 1.0, 2.0];
 
+/// 候选节点探测的超时上限（秒）。
+///
+/// 探测只是「筛选可用节点」，不应该按业务超时（默认 15 秒）等候每一个
+/// 死节点；否则 50 个候选节点的最坏耗时是 50 × 15 秒。
+pub const PROBE_TIMEOUT_CAP: f64 = 5.0;
+
+/// 探测候选节点时使用的超时（不超过 [`PROBE_TIMEOUT_CAP`]）。
+pub fn probe_timeout(timeout: f64) -> f64 {
+    timeout.min(PROBE_TIMEOUT_CAP)
+}
+
 /// 同步客户端：封装连接生命周期与断线重连。
 pub struct TdxClient {
     host: String,
@@ -22,6 +33,11 @@ pub struct TdxClient {
     heartbeat_interval: f64,
     known_hosts: Vec<String>,
     failover: bool,
+    /// 上次探测到的候选节点排名（按延迟升序）。
+    ///
+    /// 断线重连时优先复用它，避免每次重连都对全部节点重新做一遍完整握手
+    ///（4 轮重试 × N 个节点 = 探测风暴）。
+    candidate_cache: Vec<String>,
 }
 
 impl TdxClient {
@@ -54,6 +70,7 @@ impl TdxClient {
             heartbeat_interval: DEFAULT_HEARTBEAT_INTERVAL,
             known_hosts: known_hosts.clone(),
             failover,
+            candidate_cache: Vec::new(),
         };
         if let Err(err) = client.connect() {
             if !failover {
@@ -248,7 +265,11 @@ impl TdxClient {
         Err(last_err.unwrap_or_else(|| TdxError::Connection("重连失败".to_string())))
     }
 
-    /// 重新建立连接：先试当前主机，失败则并行探测候选主机并连接其中最快的一个。
+    /// 重新建立连接：先试当前主机，失败则按候选排名连接其中可达的一个。
+    ///
+    /// 候选排名会被缓存并复用：断线重连时若每次都对全部节点重新做一遍完整
+    /// 握手，4 轮重试就会形成「探测风暴」（错误延迟以分钟计）。缓存里的节点
+    /// 全部连不上时才重新探测一次。
     ///
     /// 全部候选都失败时恢复原主机，并返回**最后一个**错误（而不是首个）。
     fn reconnect(&mut self) -> Result<()> {
@@ -258,13 +279,53 @@ impl TdxClient {
                 return Err(err);
             }
             let mut last_err = err;
-            for (candidate, _) in
-                rank_candidates(&self.known_hosts, self.port, self.timeout, &original_host)
-            {
-                self.host = candidate;
+            // 优先复用上次探测到的排名（没有缓存才探测）。
+            let mut candidates = std::mem::take(&mut self.candidate_cache);
+            if candidates.is_empty() {
+                candidates = rank_candidates(
+                    &self.known_hosts,
+                    self.port,
+                    probe_timeout(self.timeout),
+                    &original_host,
+                )
+                .into_iter()
+                .map(|(host, _)| host)
+                .collect();
+            }
+            for candidate in candidates.iter() {
+                self.host = candidate.clone();
                 match self.connect() {
-                    Ok(()) => return Ok(()),
+                    Ok(()) => {
+                        self.candidate_cache = candidates;
+                        return Ok(());
+                    }
                     Err(e) => last_err = e,
+                }
+            }
+            // 缓存里的节点都连不上 → 重新探测一次（节点列表可能已经变化）。
+            // 刚刚探测过就没有必要再探一次（节点状态不会瞬间改变）。
+            if !candidates.is_empty() {
+                let fresh: Vec<String> = rank_candidates(
+                    &self.known_hosts,
+                    self.port,
+                    probe_timeout(self.timeout),
+                    &original_host,
+                )
+                .into_iter()
+                .map(|(host, _)| host)
+                .collect();
+                for candidate in fresh.iter() {
+                    if candidates.contains(candidate) {
+                        continue;
+                    }
+                    self.host = candidate.clone();
+                    match self.connect() {
+                        Ok(()) => {
+                            self.candidate_cache = fresh;
+                            return Ok(());
+                        }
+                        Err(e) => last_err = e,
+                    }
                 }
             }
             // 全部失败：恢复原主机，避免把客户端「钉」在某个不可用节点上。
@@ -311,5 +372,12 @@ mod tests {
         assert!(is_retryable(&TdxError::Connection("x".into())));
         assert!(is_retryable(&TdxError::Io(std::io::Error::other("x"))));
         assert!(!is_retryable(&TdxError::Decode("x".into())));
+    }
+
+    #[test]
+    fn probe_timeout_is_capped() {
+        // 探测只是筛选可用节点，不应该按业务超时（默认 15 秒）等候死节点。
+        assert_eq!(probe_timeout(15.0), PROBE_TIMEOUT_CAP);
+        assert_eq!(probe_timeout(1.0), 1.0);
     }
 }

@@ -126,6 +126,10 @@ impl ExConnection {
 
     /// 执行一条命令：发送请求，读取响应并解析。
     pub fn execute<C: Command>(&self, cmd: &C) -> Result<C::Response> {
+        // 连接已损坏时立即失败，不要往死 socket 上写（白等一个完整超时）。
+        if self.broken.load(Ordering::Relaxed) {
+            return Err(TdxError::Connection("连接已损坏，请重连".to_string()));
+        }
         // 发包前先校验参数，避免把非法请求写进 socket。
         cmd.validate()?;
         let mut request = cmd.build_request();

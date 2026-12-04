@@ -18,7 +18,7 @@ use crate::config::{
 use crate::error::{Result, TdxError};
 use crate::transport::ex::{ping_ex_all, ExConnection, DEFAULT_EX_PORT, DEFAULT_EX_TIMEOUT};
 
-use super::RETRY_DELAYS;
+use super::{probe_timeout, RETRY_DELAYS};
 
 /// 扩展行情同步客户端：封装连接生命周期与断线重连。
 pub struct ExTdxClient {
@@ -31,6 +31,9 @@ pub struct ExTdxClient {
     failover: bool,
     /// MAC EX 模式：请求首字节由 `0x1C` 改写为 `0x01`。
     mac_ex_mode: bool,
+    /// 上次探测到的候选节点排名（按延迟升序）；断线重连时优先复用，
+    /// 避免每轮重试都对全部节点重新做一遍完整握手（探测风暴）。
+    candidate_cache: Vec<String>,
 }
 
 impl ExTdxClient {
@@ -77,6 +80,7 @@ impl ExTdxClient {
             known_hosts: known_hosts.clone(),
             failover,
             mac_ex_mode,
+            candidate_cache: Vec::new(),
         };
         if let Err(err) = client.connect() {
             if !failover {
@@ -268,7 +272,10 @@ impl ExTdxClient {
         Err(last_err.unwrap_or_else(|| TdxError::Connection("重连失败".to_string())))
     }
 
-    /// 重新建立连接：先试当前主机，失败则并行探测候选主机并连接其中最快的一个。
+    /// 重新建立连接：先试当前主机，失败则按候选排名连接其中可达的一个。
+    ///
+    /// 候选排名会被缓存并复用：每轮重试都重新探测全部节点会形成「探测风暴」。
+    /// 缓存里的节点全部连不上时才重新探测一次。
     ///
     /// 全部候选都失败时恢复原主机，并返回**最后一个**错误。
     fn reconnect(&mut self) -> Result<()> {
@@ -278,13 +285,52 @@ impl ExTdxClient {
                 return Err(err);
             }
             let mut last_err = err;
-            for (candidate, _) in
-                rank_candidates(&self.known_hosts, self.port, self.timeout, &original_host)
-            {
-                self.host = candidate;
+            let mut candidates = std::mem::take(&mut self.candidate_cache);
+            if candidates.is_empty() {
+                candidates = rank_candidates(
+                    &self.known_hosts,
+                    self.port,
+                    probe_timeout(self.timeout),
+                    &original_host,
+                )
+                .into_iter()
+                .map(|(host, _)| host)
+                .collect();
+            }
+            for candidate in candidates.iter() {
+                self.host = candidate.clone();
                 match self.connect() {
-                    Ok(()) => return Ok(()),
+                    Ok(()) => {
+                        self.candidate_cache = candidates;
+                        return Ok(());
+                    }
                     Err(e) => last_err = e,
+                }
+            }
+            // 缓存里的节点都连不上 → 重新探测一次。
+            // 刚刚探测过就没有必要再探一次（节点状态不会瞬间改变）。
+            if !candidates.is_empty() {
+                let fresh: Vec<String> = rank_candidates(
+                    &self.known_hosts,
+                    self.port,
+                    probe_timeout(self.timeout),
+                    &original_host,
+                )
+                .into_iter()
+                .map(|(host, _)| host)
+                .collect();
+                for candidate in fresh.iter() {
+                    if candidates.contains(candidate) {
+                        continue;
+                    }
+                    self.host = candidate.clone();
+                    match self.connect() {
+                        Ok(()) => {
+                            self.candidate_cache = fresh;
+                            return Ok(());
+                        }
+                        Err(e) => last_err = e,
+                    }
                 }
             }
             self.host = original_host;
