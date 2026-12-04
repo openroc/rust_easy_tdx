@@ -98,7 +98,25 @@ from .models import (
 from .sina import SinaClient
 from .transport.sync import CALC_HOSTS, KNOWN_HOSTS, MAC_HOSTS, ping_all, ping_mac_all
 
+
+def _get_version() -> str:
+    """读取已安装发行包的版本号。
+
+    未安装（直接从源码目录运行）时返回 ``"0.0.0+unknown"``，避免导入失败。
+    """
+    try:
+        from importlib.metadata import version
+
+        return version("easy-tdx-rust")
+    except Exception:  # noqa: BLE001 - 未安装时退回占位版本
+        return "0.0.0+unknown"
+
+
+__version__ = _get_version()
+
+
 __all__ = [
+    "__version__",
     "TdxClient",
     "SinaClient",
     "CninfoClient",

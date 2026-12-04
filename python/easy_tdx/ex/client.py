@@ -31,6 +31,9 @@ logger = logging.getLogger(__name__)
 
 _DEFAULT_EX_PORT = 7727
 
+# 传给 Rust 层表示“调试全字段”的哨兵位号（与 mac 侧一致）。
+_DEBUG_FIELDS_SENTINEL = 0xFFFFFFFF
+
 
 # --------------------------------------------------------------------------- #
 # 离线解析（`*_from_bytes`）—— 与 A 股侧的同名助手一致，便于离线测试
@@ -737,12 +740,14 @@ def _resolve_field_bits(fields: Any) -> list[int] | None:
 
     支持三种写法：预设名字符串（``"COMMON"``）、位号列表（``[0x10, 0x20]``）、
     以及 `easy_tdx.mac` 的字段对象（``PresetField`` / ``FieldBit`` /
-    ``FieldSelection``）。
+    ``FieldSelection``）。字符串既可以是预设名（``"DEBUG"``），也可以是
+    单个字段名（``"OPEN"``）——与 `easy_tdx.mac` 的字段解析规则保持一致。
+
+    调试全字段用哨兵位号 ``0xFFFFFFFF`` 表示，由 Rust 层还原成
+    ``PresetField.DEBUG``（位图 20 字节 0xFF，与参考实现一致）。
     """
     if fields is None:
         return None
-    if isinstance(fields, str):
-        return sorted(set(_core.mac_preset_bits(fields)))
     if isinstance(fields, (list, tuple, set)):
         # 裸位号列表：去重并升序（位图与顺序无关，统一升序便于比对）。
         return sorted({int(f) for f in fields})
@@ -751,6 +756,5 @@ def _resolve_field_bits(fields: Any) -> list[int] | None:
 
     selection = normalize_fields(fields)
     if selection.debug:
-        # 调试预设用哨兵值表示"全部字段"。
-        return [0xFFFFFFFF]
+        return [_DEBUG_FIELDS_SENTINEL]
     return sorted(set(selection.bits()))

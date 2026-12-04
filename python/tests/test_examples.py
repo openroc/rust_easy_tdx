@@ -94,6 +94,39 @@ class ExampleScriptTest(unittest.TestCase):
                         f"{path.name}: 客户端没有方法 {func.attr}",
                     )
 
+    def test_public_data_methods_have_examples(self):
+        """每个客户端的公开数据接口都要有示例脚本覆盖。"""
+        from easy_tdx import TdxClient
+        from easy_tdx.ex import ExTdxClient, MacExClient
+        from easy_tdx.mac import MacClient
+
+        called: set[str] = set()
+        for path in self.scripts:
+            tree = ast.parse(path.read_text(encoding="utf-8"), filename=str(path))
+            for node in ast.walk(tree):
+                if not isinstance(node, ast.Call):
+                    continue
+                func = node.func
+                if not isinstance(func, ast.Attribute):
+                    continue
+                if isinstance(func.value, ast.Name):
+                    called.add(func.attr)
+
+        for cls in (TdxClient, ExTdxClient, MacClient, MacExClient):
+            for name in dir(cls):
+                if name.startswith("_"):
+                    continue
+                # 只要求数据接口有示例；生命周期方法（connect/close 等）
+                # 由 ``01_connection`` 里的示例统一覆盖。
+                if not name.startswith("get_"):
+                    continue
+                with self.subTest(cls=cls.__name__, method=name):
+                    self.assertIn(
+                        name,
+                        called,
+                        f"{cls.__name__}.{name} 没有对应的示例脚本",
+                    )
+
 
 if __name__ == "__main__":
     unittest.main()

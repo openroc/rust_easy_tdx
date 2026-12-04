@@ -87,6 +87,20 @@ def _fields_to_bits(fields: Any) -> list[int] | None:
     return selection.bits()
 
 
+def _standard_pool_host() -> str:
+    """挑一个**标准协议**节点（不是 MAC 节点）用于 XDXR 等标准协议请求。
+
+    配置里的 ``best_host`` 可能被 :meth:`MacClient.from_best_host` 覆盖成 MAC
+    节点（参考实现同样共用 ``best_host`` 这个键），而 MAC 节点不响应 XDXR
+    （0x0c1f）。这里在 best_host 不属于标准节点池时退回标准池的首个节点。
+    """
+    best = _core.get_best_host()
+    known = _core.get_known_hosts()
+    if best in known:
+        return best
+    return known[0] if known else best
+
+
 def _exclude_flags_bits(exclude_flags: Any) -> list[int]:
     """把排除标志转换为 Rust 层使用的位号列表，并校验 1 字节上限。
 
@@ -465,7 +479,10 @@ class MacClient:
 
             # 直接连配置里的最佳主机：from_best_host() 会先并发测速全部节点，
             # 在 QFQ 重算场景下会变成“每只股票一次全节点测速”的请求风暴。
-            with TdxClient(host=_core.get_best_host()) as tc:
+            # 但配置里的 best_host 可能被 MacClient.from_best_host() 覆盖成
+            # MAC 节点（参考实现同样共用这个键），而 MAC 节点不响应 XDXR，
+            # 因此这里要确认主机属于标准节点池，否则退回标准池的首个节点。
+            with TdxClient(host=_standard_pool_host()) as tc:
                 xd = tc.get_xdxr_info(Market(market), code)
         except Exception as exc:  # noqa: BLE001 - 降级，不中断 kline 获取
             _logger.warning(

@@ -16,6 +16,7 @@ use easy_tdx_core::error::TdxError as CoreError;
 use easy_tdx_core::models::bar::SecurityBar;
 use easy_tdx_core::models::enums::{KlineCategory, Market};
 use easy_tdx_core::models::finance::{CompanyInfoCategory, FinanceInfo, XdxrRecord};
+use easy_tdx_core::models::mac::MacDate;
 use easy_tdx_core::models::quote::SecurityQuote;
 use easy_tdx_core::models::security::SecurityInfo;
 use easy_tdx_core::models::stats::HistoricalFundFlow;
@@ -92,6 +93,19 @@ pub(crate) fn py_err(e: CoreError) -> PyErr {
 
 fn parse_market(value: u8) -> PyResult<Market> {
     Market::from_u8(value).ok_or_else(|| PyValueError::new_err(format!("invalid market: {value}")))
+}
+
+/// `YYYYMMDD` 整数 → [`MacDate`]，并校验日历合法性。
+///
+/// 非法日期（如 `20230230`、`0`）抛 `ValueError`：参考实现用
+/// `datetime.date(y, m, d)` 构造日期，同样会抛 `ValueError`；这里保持一致，
+/// 避免把非法日期发给服务端后只得到空数据。
+pub(crate) fn parse_ymd_date(ymd: u32) -> PyResult<MacDate> {
+    MacDate::try_new(ymd / 10000, (ymd % 10000) / 100, ymd % 100).ok_or_else(|| {
+        PyValueError::new_err(format!(
+            "invalid date: {ymd} (expected a valid YYYYMMDD calendar date)"
+        ))
+    })
 }
 
 fn parse_category(value: u8) -> PyResult<KlineCategory> {

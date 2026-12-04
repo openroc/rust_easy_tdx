@@ -382,14 +382,19 @@ fn parse_filter_types(values: Option<Vec<u8>>) -> PyResult<Vec<FilterType>> {
     Ok(out)
 }
 
-fn parse_date(value: Option<u32>) -> Option<MacDate> {
-    value.map(|d| MacDate::new(d / 10000, (d % 10000) / 100, d % 100))
+/// `YYYYMMDD` 整数 → [`MacDate`]，并校验日历合法性。
+///
+/// 非法日期（如 `20230230`、`0`）抛 `ValueError`：参考实现用
+/// `datetime.date(y, m, d)` 构造日期，同样会抛 `ValueError`；这里保持一致，
+/// 避免把非法日期发给服务端后只得到空数据。
+fn parse_date(value: Option<u32>) -> PyResult<Option<MacDate>> {
+    value.map(crate::parse_ymd_date).transpose()
 }
 
 /// 字段选择：`None` 表示“使用命令自身的默认预设”，`Some(bits)` 表示显式选择。
 ///
 /// `bits` 为字段位号；`0xFFFFFFFF` 表示 `PresetField.DEBUG`（全字段）。
-fn parse_fields(bits: Option<Vec<u32>>) -> PyResult<Option<FieldSelection>> {
+pub(crate) fn parse_fields(bits: Option<Vec<u32>>) -> PyResult<Option<FieldSelection>> {
     let Some(list) = bits else {
         return Ok(None);
     };
@@ -692,7 +697,7 @@ impl MacClient {
         code: String,
         date: Option<u32>,
     ) -> PyResult<Bound<'py, PyDict>> {
-        let cmd = SymbolTickChartCmd::new(market, code, parse_date(date));
+        let cmd = SymbolTickChartCmd::new(market, code, parse_date(date)?);
         let chart = self.exec(py, &cmd)?;
         tick_chart_to_dict(py, &chart)
     }
@@ -707,7 +712,7 @@ impl MacClient {
         date: Option<u32>,
         days: u16,
     ) -> PyResult<Bound<'py, PyDict>> {
-        let cmd = TickChartsCmd::new(market, code, parse_date(date), days);
+        let cmd = TickChartsCmd::new(market, code, parse_date(date)?, days);
         let chart = self.exec(py, &cmd)?;
         multi_tick_chart_to_dict(py, &chart)
     }
@@ -730,7 +735,7 @@ impl MacClient {
         start: u32,
         count: u16,
     ) -> PyResult<Vec<Bound<'py, PyDict>>> {
-        let cmd = SymbolTransactionCmd::new(market, code, parse_date(date), start, count);
+        let cmd = SymbolTransactionCmd::new(market, code, parse_date(date)?, start, count);
         let items = self.exec(py, &cmd)?;
         items.iter().map(|t| transaction_to_dict(py, t)).collect()
     }

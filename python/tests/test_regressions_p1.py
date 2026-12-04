@@ -146,7 +146,9 @@ class TestMacQfqXdXr(unittest.TestCase):
             df = client._fetch_xdxr_records(1, "600000")
         self.assertIsNotNone(df)
         self.assertEqual(len(_FakeTdxClient.instances), 1)
-        self.assertEqual(_FakeTdxClient.instances[0].host, _core.get_best_host())
+        # 必须是**标准协议**节点（MAC 节点不响应 XDXR），
+        # 且不需要全节点测速。
+        self.assertIn(_FakeTdxClient.instances[0].host, _core.get_known_hosts())
 
     def test_xdxr_cache_is_bounded(self):
         client = mac_client.MacClient()

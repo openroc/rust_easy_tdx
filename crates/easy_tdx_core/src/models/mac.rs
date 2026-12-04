@@ -16,10 +16,37 @@ impl MacDate {
         Self { year, month, day }
     }
 
+    /// 构造日期并校验日历合法性。
+    ///
+    /// 非法日期（如 ``20230230``、``20231301``）返回 `None`：MAC 协议把日期
+    /// 编码成位图发给服务端，非法日期会被原样发出去，服务器只会返回空数据
+    /// 而不会报错，属于静默的错误请求。
+    pub fn try_new(year: u32, month: u32, day: u32) -> Option<Self> {
+        if !(1..=12).contains(&month) || day < 1 || day > days_in_month(year, month) {
+            return None;
+        }
+        Some(Self { year, month, day })
+    }
+
     /// `YYYYMMDD` 数值。
     pub fn ymd(&self) -> u32 {
         self.year * 10000 + self.month * 100 + self.day
     }
+}
+
+/// 某年某月的天数（闰年规则与公历一致）。
+fn days_in_month(year: u32, month: u32) -> u32 {
+    const DAYS: [u32; 12] = [31, 28, 31, 30, 31, 30, 31, 31, 30, 31, 30, 31];
+    if month == 2 && is_leap_year(year) {
+        29
+    } else {
+        DAYS[(month - 1) as usize]
+    }
+}
+
+/// 闰年判定（能被 4 整除且不能被 100 整除，或能被 400 整除）。
+fn is_leap_year(year: u32) -> bool {
+    (year.is_multiple_of(4) && !year.is_multiple_of(100)) || year.is_multiple_of(400)
 }
 
 /// 时间。
@@ -372,5 +399,25 @@ mod tests {
             MacDateTime::new(2026, 4, 3, 15, 0, 0).to_string_full(),
             "2026-04-03 15:00:00"
         );
+    }
+
+    #[test]
+    fn try_new_rejects_invalid_calendar_dates() {
+        // 合法日期
+        assert_eq!(
+            MacDate::try_new(2024, 2, 29).map(|d| d.ymd()),
+            Some(20240229)
+        );
+        assert_eq!(
+            MacDate::try_new(2026, 12, 31).map(|d| d.ymd()),
+            Some(20261231)
+        );
+        // 非法日期：2 月 30 日、平年 2 月 29 日、13 月、0 日
+        assert!(MacDate::try_new(2024, 2, 30).is_none());
+        assert!(MacDate::try_new(2023, 2, 29).is_none());
+        assert!(MacDate::try_new(2024, 13, 1).is_none());
+        assert!(MacDate::try_new(2024, 0, 1).is_none());
+        assert!(MacDate::try_new(2024, 1, 0).is_none());
+        assert!(MacDate::try_new(2024, 4, 31).is_none());
     }
 }

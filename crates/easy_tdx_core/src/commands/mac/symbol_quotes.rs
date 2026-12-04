@@ -173,6 +173,19 @@ mod tests {
         assert!(SymbolQuotesCmd::new(Vec::new(), None).is_err());
     }
 
+    #[test]
+    fn request_bytes_debug_preset_requests_all_fields() {
+        // 调试预设 = 位图 20 字节全 0xFF（与参考实现一致）。
+        let cmd = SymbolQuotesCmd::new(
+            vec![(1, "600000".to_string())],
+            Some(FieldSelection::from_preset(PresetField::Debug)),
+        )
+        .unwrap();
+        let req = cmd.build_request();
+        // 10 字节 MAC 帧头 + 2 字节 msg_id 之后就是 20 字节字段位图。
+        assert_eq!(&req[12..32], &vec![0xFFu8; 20]);
+    }
+
     fn synthetic_body() -> Vec<u8> {
         let mut body = Vec::new();
         let mut bitmap = [0u8; 20];

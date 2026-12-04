@@ -29,6 +29,22 @@ from ._core import (
     TdxOfflineError,
 )
 
+# 异常类实体在 Rust 扩展里，`__module__` 指向 `easy_tdx._core`。
+# 这里改写为 `easy_tdx.exceptions`，与原实现一致：
+# 1. `repr` / 文档生成显示正确的模块路径；
+# 2. 异常对象可以跨进程传递（pickle 按 `模块.类名` 找回同一个类）。
+for _exc in (
+    TdxError,
+    TdxConnectionError,
+    TdxDecodeError,
+    TdxCommandError,
+    TdxFileNotFoundError,
+    TdxOfflineError,
+    TdxIOError,
+):
+    _exc.__module__ = __name__
+del _exc
+
 __all__ = [
     "TdxError",
     "TdxConnectionError",

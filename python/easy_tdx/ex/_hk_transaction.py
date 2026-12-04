@@ -99,7 +99,7 @@ def _fetch_batch(
 
 
 def _raw_signature(rec: dict[str, Any]) -> tuple[Any, ...]:
-    """原始逐笔成交记录的内容特征（用于去重）。"""
+    """原始逐笔成交记录的内容特征。"""
     return (
         rec["hour"],
         rec["minute"],
@@ -111,17 +111,9 @@ def _raw_signature(rec: dict[str, Any]) -> tuple[Any, ...]:
     )
 
 
-def _dedup_raw(records: list[dict[str, Any]]) -> list[dict[str, Any]]:
-    """按内容去重，保留首次出现的顺序。"""
-    seen: set[tuple[Any, ...]] = set()
-    result: list[dict[str, Any]] = []
-    for rec in records:
-        sig = _raw_signature(rec)
-        if sig in seen:
-            continue
-        seen.add(sig)
-        result.append(rec)
-    return result
+def _page_head(batch: list[dict[str, Any]]) -> tuple[Any, ...]:
+    """页首记录的内容特征（用于识别服务器重复返回同一页）。"""
+    return _raw_signature(batch[0])
 
 
 def fetch_hk_transactions(
@@ -136,6 +128,7 @@ def fetch_hk_transactions(
     ymd = _to_ymd(query_date)
 
     raw_records: list[dict[str, Any]] = []
+    seen_page_heads: set[tuple[Any, ...]] = set()
     fetched = 0
     offset = start
     while fetched < count:
@@ -143,13 +136,19 @@ def fetch_hk_transactions(
         batch = _fetch_batch(client, market, code, ymd, offset, page_size)
         if not batch:
             break
+        head = _page_head(batch)
+        if head in seen_page_heads:
+            # 服务器翻页越界时会重复返回同一页：整页内容重复，据此停止翻页，
+            # 避免把同一页累积多份。注意只按“页首重复”判断，页面内内容完全
+            # 相同的两笔**真实**成交（同秒同价同量）不会被合并。
+            break
+        seen_page_heads.add(head)
         raw_records.extend(batch)
         fetched += len(batch)
         offset += len(batch)
         if len(batch) < page_size:
             break
-    # 服务器翻页越界时会重复返回最后一页，按内容去重。
-    return [_map_record(r) for r in _dedup_raw(raw_records)]
+    return [_map_record(r) for r in raw_records]
 
 
 def fetch_all_hk_transactions(
@@ -163,14 +162,19 @@ def fetch_all_hk_transactions(
     ymd = _to_ymd(query_date)
 
     raw_records: list[dict[str, Any]] = []
+    seen_page_heads: set[tuple[Any, ...]] = set()
     offset = start
     for _ in range(_HK_TRANSACTION_MAX_PAGES):
         batch = _fetch_batch(client, market, code, ymd, offset, _HK_TRANSACTION_PAGE_SIZE)
         if not batch:
             break
+        head = _page_head(batch)
+        if head in seen_page_heads:
+            # 同上：服务器重复返回同一页时停止翻页。
+            break
+        seen_page_heads.add(head)
         raw_records.extend(batch)
         offset += len(batch)
         if len(batch) < _HK_TRANSACTION_PAGE_SIZE:
             break
-    # 服务器翻页越界时会重复返回最后一页，按内容去重。
-    return [_map_record(r) for r in _dedup_raw(raw_records)]
+    return [_map_record(r) for r in raw_records]

@@ -8,9 +8,43 @@
 
 from __future__ import annotations
 
+import numbers
 from typing import Any
 
 __all__ = ["normalize_row"]
+
+#: 合法的 ``YYYYMMDD`` 整数日期范围（用于识别整数型日期列）。
+_MIN_YMD = 10000101
+_MAX_YMD = 99991231
+
+
+def _parse_timestamp(value: Any) -> Any:
+    """把 ``date`` / ``datetime`` 列的值解析成 ``pd.Timestamp``。
+
+    整数按 ``YYYYMMDD`` 显式拆分年月日：``pd.Timestamp(20240510)`` 会把数字
+    当成纳秒时间戳（得到 1970-01-01），静默产生错误日期，这里提前拦掉。
+
+    Returns:
+        ``pd.Timestamp``；无法解析时返回 ``None``。
+    """
+    import pandas as pd
+
+    if isinstance(value, bool):
+        return None
+
+    if isinstance(value, numbers.Integral):
+        ymd = int(value)
+    elif isinstance(value, numbers.Real) and float(value).is_integer():
+        ymd = int(value)
+    else:
+        try:
+            return pd.Timestamp(value)
+        except (TypeError, ValueError):
+            return None
+
+    if not (_MIN_YMD <= ymd <= _MAX_YMD):
+        return None
+    return pd.Timestamp(year=ymd // 10000, month=(ymd // 100) % 100, day=ymd % 100)
 
 
 def normalize_row(row: dict[str, Any]) -> dict[str, Any]:
@@ -31,11 +65,10 @@ def normalize_row(row: dict[str, Any]) -> dict[str, Any]:
     for key in ("datetime", "date"):
         if key not in row:
             continue
-        try:
-            stamp = pd.Timestamp(row[key])
-        except (TypeError, ValueError):
+        stamp = _parse_timestamp(row[key])
+        if stamp is None:
             continue
-        if stamp is pd.NaT or pd.isna(stamp):
+        if pd.isna(stamp):
             continue
 
         out = dict(row)

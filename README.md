@@ -436,6 +436,7 @@ is a deliberate deviation (see the table below).
 | `from_best_host` 保存失败 | 抛错 | 抛错 | 与参考实现一致（不静默吞掉写入失败） |
 | GIL | 纯 Python 实现天然释放 | 连接 / 测速路径用 `allow_threads` 释放 | 避免连接期间（最长一个超时）冻住整个解释器 |
 | EX 请求序号 | 第 256 次请求 `struct.pack("<B", ...)` 抛 `struct.error` | 在 `1..=255` 内循环，不会发出 0 | 参考实现的计数器永不复位，第 256 次请求必然失败 |
+| ex 字段选择字符串 | 不支持（字符串会被按字符逐个迭代） | 支持预设名（`"COMMON"` / `"DEBUG"`）与单字段名（`"OPEN"`） | 与 mac 层的字段解析规则统一；`"DEBUG"` 会请求全部字段（位图 20 字节 0xFF） |
 
 ### Python usage
 

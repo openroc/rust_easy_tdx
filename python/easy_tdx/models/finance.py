@@ -6,6 +6,7 @@
 from dataclasses import dataclass, field
 from typing import Any
 
+from ._row import normalize_row
 from .enums import Market
 
 __all__ = [
@@ -57,7 +58,12 @@ class XdxrRecord:
 
     @classmethod
     def from_dict(cls, row: dict[str, Any]) -> "XdxrRecord":
-        """由 `xdxr_info_from_bytes()` 的字典构造。"""
+        """由 `xdxr_info_from_bytes()` 的字典构造。
+
+        也接受本库除权除息 DataFrame 的一行（只有 ``date`` 列），
+        此时自动把 ``date`` 拆成 ``year``/``month``/``day``。
+        """
+        row = normalize_row(row)
         return cls(
             market=Market(row["market"]),
             code=row["code"],

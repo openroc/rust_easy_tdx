@@ -154,7 +154,8 @@ def parse_financial_dat(
         Data:  在 file_offset 处读取 report_size/4 个 float32
 
     Returns:
-        ``[(code, market_byte, report_date, [float, ...]), ...]``
+        ``[(code, market, report_date, [float, ...]), ...]``，其中 ``market``
+        是市场号整数（0=深市，1=沪市）。
     """
     header_fmt = "<1hI1H3L"
     header_size = struct.calcsize(header_fmt)

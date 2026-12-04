@@ -2,7 +2,6 @@
 //!
 //! 对应 Python 参考实现 `easy_tdx.ex`：端口 7727，不做 setup 握手。
 
-use easy_tdx_core::codec::bitmap::FieldSelection;
 use easy_tdx_core::commands::base::Command;
 use easy_tdx_core::commands::ex::{
     GetExHistoryInstrumentBarsRangeCmd, GetExHistoryMinuteTimeDataCmd,
@@ -20,8 +19,7 @@ use easy_tdx_core::models::ex::{
     ExQuoteListRow, ExQuoteValue, ExTransactionRecord,
 };
 use easy_tdx_core::models::mac::{
-    MacBar, MacDate, MacDateTime, MacFieldValue, MacQuoteField, MacTickChart, MacTime,
-    MacTransaction,
+    MacBar, MacDateTime, MacFieldValue, MacQuoteField, MacTickChart, MacTime, MacTransaction,
 };
 use easy_tdx_core::transport::ex::{ping_ex_all, DEFAULT_EX_PORT};
 
@@ -521,14 +519,16 @@ impl PyExTdxClient {
     // ------------------------------------------------------------------ //
 
     /// MAC 协议批量报价（0x122B）。`fields` 为字段位号列表，None 时用 COMMON 预设。
+    ///
+    /// 位号列表里的 `0xFFFFFFFF` 表示 `PresetField.DEBUG`（请求全部字段）。
     #[pyo3(signature = (stocks, fields=None))]
     fn symbol_quotes<'py>(
         &mut self,
         py: Python<'py>,
         stocks: Vec<(u16, String)>,
-        fields: Option<Vec<u8>>,
+        fields: Option<Vec<u32>>,
     ) -> PyResult<Vec<Bound<'py, PyDict>>> {
-        let selection = fields.map(FieldSelection::from_bits);
+        let selection = crate::mac::parse_fields(fields)?;
         let cmd = SymbolQuotesCmd::new(stocks, selection).map_err(py_err)?;
         let rows = py
             .allow_threads(|| self.inner.execute(&cmd))
@@ -576,12 +576,7 @@ impl PyExTdxClient {
         code: String,
         query_date: Option<u32>,
     ) -> PyResult<Bound<'py, PyDict>> {
-        let date = query_date.map(|ymd| {
-            let year = ymd / 10000;
-            let month = (ymd % 10000) / 100;
-            let day = ymd % 100;
-            MacDate::new(year, month, day)
-        });
+        let date = query_date.map(crate::parse_ymd_date).transpose()?;
         let cmd = SymbolTickChartCmd::new(market, code, date);
         let chart = py
             .allow_threads(|| self.inner.execute(&cmd))
@@ -600,12 +595,7 @@ impl PyExTdxClient {
         start: u32,
         count: u16,
     ) -> PyResult<Vec<Bound<'py, PyDict>>> {
-        let date = query_date.map(|ymd| {
-            let year = ymd / 10000;
-            let month = (ymd % 10000) / 100;
-            let day = ymd % 100;
-            MacDate::new(year, month, day)
-        });
+        let date = query_date.map(crate::parse_ymd_date).transpose()?;
         let cmd = SymbolTransactionCmd::new(market, code, date, start, count);
         let rows = py
             .allow_threads(|| self.inner.execute(&cmd))

@@ -24,16 +24,35 @@ __all__ = [
 _SHANGHAI_TZ = ZoneInfo("Asia/Shanghai")
 
 def _cache_dir() -> Path:
-    """缓存目录：优先 ``EASY_TDX_CONFIG_DIR``，其次 ``~/.easy_tdx/cache``。"""
+    """缓存目录：优先 ``EASY_TDX_CONFIG_DIR``，其次 ``~/.easy_tdx/cache``。
+
+    ``HOME`` / ``USERPROFILE`` 都缺失时（精简容器环境）退回系统临时目录，
+    与 Rust 侧 ``config::config_dir()`` 的策略保持一致——否则配置与缓存会
+    分别落在两个不同的目录里。
+    """
     override = os.environ.get("EASY_TDX_CONFIG_DIR")
     if override:
         return Path(override) / "cache"
-    return Path.home() / ".easy_tdx" / "cache"
+    home = os.environ.get("HOME") or os.environ.get("USERPROFILE")
+    if home and home.strip():
+        return Path(home) / ".easy_tdx" / "cache"
+    return Path(tempfile.gettempdir()) / ".easy_tdx" / "cache"
 
 
-CACHE_DIR = _cache_dir()
 CACHE_MAX_AGE = 86400  # 1 天
 _CACHE_FILE = "security_list_all.json"
+
+
+def __getattr__(name: str) -> Any:
+    """惰性提供 ``CACHE_DIR``（PEP 562）。
+
+    缓存目录依赖环境变量，在 import 时求值会固定成旧值；这里每次访问都
+    重新计算，与 :func:`load_security_list_cache` / :func:`save_security_list_cache`
+    实际使用的目录始终一致。
+    """
+    if name == "CACHE_DIR":
+        return _cache_dir()
+    raise AttributeError(f"module {__name__!r} has no attribute {name!r}")
 
 
 def load_security_list_cache() -> list[dict[str, Any]] | None:

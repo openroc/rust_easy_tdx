@@ -6,6 +6,8 @@
 from dataclasses import dataclass, field
 from typing import Any
 
+from ._row import normalize_row
+
 __all__ = ["MinuteBar", "TransactionRecord"]
 
 
@@ -48,7 +50,12 @@ class TransactionRecord:
 
     @classmethod
     def from_dict(cls, row: dict[str, Any]) -> "TransactionRecord":
-        """由 `transaction_data_from_bytes()` 的字典构造。"""
+        """由 `transaction_data_from_bytes()` 的字典构造。
+
+        也接受本库逐笔成交 DataFrame 的一行（只有 ``datetime`` 列），
+        此时自动从时间戳还原 ``hour``/``minute``。
+        """
+        row = normalize_row(row)
         return cls(
             hour=row["hour"],
             minute=row["minute"],
