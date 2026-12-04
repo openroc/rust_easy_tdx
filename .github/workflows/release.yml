@@ -4,7 +4,7 @@ name: Release
 #   git tag v0.1.0 && git push origin v0.1.0
 #
 # 流程：各平台构建 wheel/sdist -> 建 GitHub Release -> 推到 PyPI。
-# PyPI 用 trusted publishing（OIDC），不需要在仓库里存 API token；
+# PyPI 用 trusted publishing（OIDC），仓库里不放任何 token；
 # 需要先在 PyPI 上给本仓库登记 pending publisher：
 #   项目名 easy-tdx-rust，Owner openroc，仓库 rust_easy_tdx，
 #   Workflow 名字 release.yml，Environment 名字 pypi。
@@ -38,16 +38,27 @@ jobs:
     steps:
       - uses: actions/checkout@v4
 
-      - uses: dtolnay/rust-toolchain@stable
-
       - uses: actions/setup-python@v5
         with:
           python-version: ${{ matrix.python-version }}
 
-      - name: Build wheel
+      # Linux 上 `manylinux: auto` 会在 manylinux 容器里构建：PyPI 会拒收
+      # native 的 linux_x86_64 wheel，必须是 manylinux 标签。
+      - uses: PyO3/maturin-action@v1
+        with:
+          command: build
+          args: --release --out dist
+          manylinux: auto
+          sccache: 'true'
+          rust-toolchain: stable
+
+      - name: Check wheel tag
+        shell: bash
         run: |
-          pip install maturin
-          maturin build --release --out dist
+          ls -l dist
+          if [ "${{ matrix.os }}" = "ubuntu-latest" ]; then
+            ls dist | grep -q manylinux || { echo "::error::expected a manylinux wheel"; exit 1; }
+          fi
 
       - name: Smoke test
         shell: bash
@@ -62,25 +73,30 @@ jobs:
           if-no-files-found: error
 
   wheels-macos-x86_64:
-    # Intel Mac 的 wheel：从 arm64 runner 交叉编译（macos-latest 已是 arm64，
-    # macos-13 退役后没有 x86_64 runner 了）。
-    name: wheel (macos-latest, x86_64)
+    # Intel Mac 的 wheel：macos-13 退役后没有 x86_64 的 runner 了，
+    # 改成在 macos-latest(arm64) 上交叉编译。
+    name: wheel (macos, x86_64)
     runs-on: macos-latest
     steps:
       - uses: actions/checkout@v4
-
-      - uses: dtolnay/rust-toolchain@stable
-        with:
-          targets: x86_64-apple-darwin
 
       - uses: actions/setup-python@v5
         with:
           python-version: '3.13'
 
-      - name: Build wheel (cross)
+      - uses: PyO3/maturin-action@v1
+        with:
+          command: build
+          args: --release --out dist
+          target: x86_64-apple-darwin
+          rust-toolchain: stable
+
+      - name: Check wheel tag
+        shell: bash
         run: |
-          pip install maturin
-          maturin build --release --out dist --target x86_64-apple-darwin
+          ls -l dist
+          # 交叉编译静默出 arm64 wheel 的话，这里直接失败。
+          ls dist | grep -q x86_64 || { echo "::error::expected an x86_64 wheel"; exit 1; }
 
       - uses: actions/upload-artifact@v4
         with:
@@ -94,16 +110,15 @@ jobs:
     steps:
       - uses: actions/checkout@v4
 
-      - uses: dtolnay/rust-toolchain@stable
-
       - uses: actions/setup-python@v5
         with:
           python-version: '3.13'
 
-      - name: Build sdist
-        run: |
-          pip install maturin
-          maturin sdist --out dist
+      - uses: PyO3/maturin-action@v1
+        with:
+          command: sdist
+          args: --out dist
+          rust-toolchain: stable
 
       - uses: actions/upload-artifact@v4
         with:
