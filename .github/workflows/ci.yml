@@ -9,6 +9,10 @@ on:
 env:
   CARGO_TERM_COLOR: always
   RUST_BACKTRACE: 1
+  # Windows runner 的默认 locale 是 cp1252，示例脚本 print 中文会抛
+  # UnicodeEncodeError（stdout 被重定向到管道时用的是 locale 编码）。
+  # PYTHONUTF8=1 让所有平台统一用 UTF-8 输出，日志也不再出现乱码。
+  PYTHONUTF8: "1"
 
 jobs:
   rust:
@@ -20,6 +24,13 @@ jobs:
         os: [ubuntu-latest, windows-latest, macos-latest]
     steps:
       - uses: actions/checkout@v4
+
+      # pyo3 0.24 的构建脚本最高只支持 Python 3.13；runner 自带的 python3
+      # 可能更新（如 3.14），会直接让 pyo3-ffi 的 build script 失败。
+      # 这里显式固定解释器版本，避免依赖 runner 镜像里的默认 Python。
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.13'
 
       - name: Install Rust toolchain
         uses: dtolnay/rust-toolchain@stable
