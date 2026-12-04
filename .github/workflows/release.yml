@@ -288,6 +288,9 @@ jobs:
     permissions:
       contents: write
     steps:
+      # 需要仓库里的发布脚本和 RELEASE_NOTES.md
+      - uses: actions/checkout@v4
+
       - uses: actions/download-artifact@v4
         with:
           path: dist
@@ -295,34 +298,13 @@ jobs:
 
       - name: Create or update release
         env:
-          GH_TOKEN: ${{ github.token }}
-          TAG: ${{ github.event.inputs.tag || github.ref_name }}
           REPO: ${{ github.repository }}
+          TAG: ${{ github.event.inputs.tag || github.ref_name }}
+          TOKEN: ${{ github.token }}
         run: |
           set -uo pipefail
           ls -l dist
-          gh --version 2>&1 | head -2
-          git config --global --add safe.directory "$GITHUB_WORKSPACE" || true
-          shopt -s nullglob
-          files=(dist/*)
-          echo "assets: ${files[*]}"
-          if [ "${#files[@]}" -eq 0 ]; then
-            echo "::error::dist/ 里没有可上传的产物"
-            exit 1
-          fi
-          if gh release view "$TAG" --repo "$REPO" >/dev/null 2>&1; then
-            echo "release $TAG 已存在，覆盖同名资产"
-            gh release upload "$TAG" "${files[@]}" --repo "$REPO" --clobber > release.log 2>&1
-          else
-            gh release create "$TAG" "${files[@]}" --repo "$REPO" \
-              --title "$TAG" --notes-file RELEASE_NOTES.md > release.log 2>&1
-          fi
-          status=$?
-          if [ "$status" -ne 0 ]; then
-            echo "::error::gh release 失败：$(tail -c 3000 release.log | tr '\n' ' ')"
-            exit "$status"
-          fi
-          gh release view "$TAG" --repo "$REPO" | head -30 || true
+          python3 .github/scripts/publish_release.py
 
   pypi:
     name: Publish to PyPI
