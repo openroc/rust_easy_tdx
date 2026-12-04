@@ -1,6 +1,6 @@
 //! 扩展行情历史 K 线（按日期范围）。
 
-use std::sync::atomic::{AtomicU8, Ordering};
+use std::sync::atomic::{AtomicU16, Ordering};
 
 use crate::error::Result;
 use crate::models::ex::ExInstrumentBar;
@@ -9,7 +9,17 @@ use super::super::base::Command;
 use super::util::{pack_code9, read_f32, read_u16, read_u32};
 
 /// 全局序号计数器（对应 Python 的类属性 `_seqid`，所有实例共享）。
-static SEQID: AtomicU8 = AtomicU8::new(1);
+static SEQID: AtomicU16 = AtomicU16::new(1);
+
+/// 取下一个请求序号，取值范围 `1..=255`。
+///
+/// 参考实现用 `struct.pack("<B", self._seqid)` 打包，超过 255 之后会抛
+/// `struct.error`，整个进程再也无法发起该请求（计数器永不复位）。这里改成
+/// 在 `1..=255` 内循环，且不会发出 `0`。
+fn next_seqid() -> u8 {
+    let n = SEQID.fetch_add(1, Ordering::Relaxed).wrapping_sub(1);
+    ((n % 255) + 1) as u8
+}
 
 /// 按日期范围获取历史 K 线数据。
 #[derive(Debug, Clone)]
@@ -37,7 +47,7 @@ impl Command for GetExHistoryInstrumentBarsRangeCmd {
     fn build_request(&self) -> Vec<u8> {
         let mut body = vec![0x01];
         // 序号在所有实例间共享，取值后自增（与 Python 类属性一致）。
-        body.push(SEQID.fetch_add(1, Ordering::Relaxed));
+        body.push(next_seqid());
         body.extend_from_slice(&[0x38, 0x92, 0x00, 0x01, 0x16, 0x00, 0x16, 0x00, 0x0d, 0x24]);
         body.push(self.market);
         body.extend_from_slice(&pack_code9(&self.code));
@@ -128,6 +138,20 @@ mod tests {
             GetExHistoryInstrumentBarsRangeCmd::new(30, "IFL0", 20240101, 20240131).build_request();
         // 全局自增计数器可能被其它测试并发推进，只要求两次取值不同。
         assert_ne!(a[1], b[1]);
+    }
+
+    #[test]
+    fn seqid_wraps_without_emitting_zero() {
+        // 计数器在 1..=255 内循环，不会发出 0（参考实现超过 255 直接报错）。
+        let start = SEQID.load(Ordering::Relaxed);
+        SEQID.store(254, Ordering::Relaxed);
+        let mut seen = Vec::new();
+        for _ in 0..4 {
+            seen.push(next_seqid());
+        }
+        SEQID.store(start, Ordering::Relaxed);
+        assert_eq!(seen, vec![254, 255, 1, 2]);
+        assert!(seen.iter().all(|s| *s != 0));
     }
 
     #[test]

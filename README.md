@@ -435,6 +435,7 @@ is a deliberate deviation (see the table below).
 | 配置时间戳 | `best_host` 用上海时区，`best_ex_host` / `best_mac_ex_host` 用 naive 本地时间 | 统一为上海时区 ISO 8601（微秒 + `+08:00`） | 与参考实现的 `best_host` 格式一致，同时消除两种格式并存 |
 | `from_best_host` 保存失败 | 抛错 | 抛错 | 与参考实现一致（不静默吞掉写入失败） |
 | GIL | 纯 Python 实现天然释放 | 连接 / 测速路径用 `allow_threads` 释放 | 避免连接期间（最长一个超时）冻住整个解释器 |
+| EX 请求序号 | 第 256 次请求 `struct.pack("<B", ...)` 抛 `struct.error` | 在 `1..=255` 内循环，不会发出 0 | 参考实现的计数器永不复位，第 256 次请求必然失败 |
 
 ### Python usage
 

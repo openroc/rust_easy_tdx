@@ -227,6 +227,29 @@ mod tests {
         assert_eq!(bars.len(), 4);
     }
 
+    /// 构造一条日线记录：日期(4) + 4 个单字节价格 + 成交量(4) + 成交额(4)。
+    fn day_record(date: u32) -> Vec<u8> {
+        let mut rec = date.to_le_bytes().to_vec();
+        rec.extend_from_slice(&[0x00, 0x00, 0x00, 0x00]);
+        rec.extend_from_slice(&0u32.to_le_bytes());
+        rec.extend_from_slice(&0u32.to_le_bytes());
+        rec
+    }
+
+    #[test]
+    fn invalid_date_does_not_truncate_the_page() {
+        // 服务器返回不存在的日期（如 2026-02-30）时，应原样解析并保留后续记录，
+        // 不能当成「响应被截断」而静默丢掉剩余 K 线。
+        let cmd = GetSecurityBarsCmd::new(Market::Sh, "600000", KlineCategory::Day, 0, 2);
+        let mut body = 2u16.to_le_bytes().to_vec();
+        body.extend(day_record(20260403));
+        body.extend(day_record(20260230));
+
+        let bars = cmd.parse_response(&body).unwrap();
+        assert_eq!(bars.len(), 2);
+        assert_eq!((bars[1].year, bars[1].month, bars[1].day), (2026, 2, 30));
+    }
+
     #[test]
     fn truncated_first_record_is_error() {
         let cmd = GetSecurityBarsCmd::new(Market::Sh, "600000", KlineCategory::Day, 0, 5);

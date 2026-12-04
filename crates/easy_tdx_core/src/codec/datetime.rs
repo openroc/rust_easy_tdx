@@ -1,3 +1,16 @@
+//! 通达信 TCP 的两种时间字段解码。
+//!
+//! **不做日期合法性校验**：与参考实现 `easy_tdx.codec.datetime_` 保持一致，
+//! 服务器返回的年月日时分原样交给上层（pandas 层再按需处理）。
+//!
+//! 之前这里会校验「月份 1-12 / 日 1-31 / 时 0-23」，看似更安全，实际有两个
+//! 问题：
+//!
+//! 1. 与参考实现不一致：参考实现会原样返回这些字段（例如「2 月 30 日」），
+//!    我们却直接报错，模型层（`as_models=True`）拿不到数据；
+//! 2. 更糟的是，K 线解析把「解码失败」当成「响应被截断」，会**静默丢掉**
+//!    该条之后的全部记录（参考实现只在数据真的不够时才丢尾条）。
+
 use crate::error::{Result, TdxError};
 use crate::models::enums::KlineCategory;
 
@@ -27,7 +40,6 @@ fn get_datetime_minute(data: &[u8], pos: usize) -> Result<(i32, u32, u32, u32, u
     let day = ((zipday % 2048) % 100) as u32;
     let hour = (tminutes / 60) as u32;
     let minute = (tminutes % 60) as u32;
-    check_ymdhm(year, month, day, hour, minute, "minute datetime")?;
     Ok((year, month, day, hour, minute, pos + 4))
 }
 
@@ -36,21 +48,7 @@ fn get_datetime_day(data: &[u8], pos: usize) -> Result<(i32, u32, u32, u32, u32,
     let year = (zipday / 10000) as i32;
     let month = ((zipday % 10000) / 100) as u32;
     let day = (zipday % 100) as u32;
-    check_ymdhm(year, month, day, 15, 0, "day datetime")?;
     Ok((year, month, day, 15, 0, pos + 4))
-}
-
-/// 校验解析出的日期/时间在合理范围内。
-///
-/// 服务器返回的时间字段有时会异常（如月份为 0），
-/// 直接传给 pandas 会得到无法解释的日期，这里提前报错。
-fn check_ymdhm(year: i32, month: u32, day: u32, hour: u32, minute: u32, ctx: &str) -> Result<()> {
-    if !(1..=12).contains(&month) || !(1..=31).contains(&day) || hour > 23 || minute > 59 {
-        return Err(TdxError::Decode(format!(
-            "{ctx}: 日期/时间非法 ({year}-{month}-{day} {hour}:{minute})"
-        )));
-    }
-    Ok(())
 }
 
 /// 解析 2 字节时间（自 00:00 起的分钟数）。
@@ -105,5 +103,31 @@ mod tests {
         // 0x04B0 = 1200 分钟 = 20:00
         let data = [0xB0, 0x04];
         assert_eq!(get_time(&data, 0).unwrap(), (20, 0, 2));
+    }
+
+    #[test]
+    fn invalid_calendar_dates_are_passed_through() {
+        // 2026-02-30（假日期）与 2026-00-00（零日期）：与参考实现一致，
+        // 原样返回，不在解码阶段报错（否则会静默丢掉后续 K 线记录）。
+        let fake = 20260230u32.to_le_bytes();
+        assert_eq!(
+            get_datetime(KlineCategory::Day, &fake, 0).unwrap(),
+            (2026, 2, 30, 15, 0, 4)
+        );
+        let zero = 0u32.to_le_bytes();
+        assert_eq!(
+            get_datetime(KlineCategory::Day, &zero, 0).unwrap(),
+            (0, 0, 0, 15, 0, 4)
+        );
+    }
+
+    #[test]
+    fn out_of_range_hour_is_passed_through() {
+        // 分钟格式：tminutes = 0xFFFF -> 65535 分钟 = 1092 小时。
+        let data = [0xCE, 0x3C, 0xFF, 0xFF];
+        assert_eq!(
+            get_datetime(KlineCategory::Min5, &data, 0).unwrap(),
+            (2011, 12, 30, 1092, 15, 4)
+        );
     }
 }

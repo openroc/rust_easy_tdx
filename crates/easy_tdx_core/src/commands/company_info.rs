@@ -122,7 +122,7 @@ impl Command for GetCompanyInfoContentCmd {
         body.extend_from_slice(&0u16.to_le_bytes());
 
         // 文件名按 GBK 编码后补零至 80 字节。
-        let (encoded, _, _) = encoding_rs::GBK.encode(self.filename.as_str());
+        let encoded = crate::codec::gbk::encode_gbk(&self.filename);
         let mut fname = [0u8; 80];
         let len = encoded.len().min(80);
         fname[..len].copy_from_slice(&encoded[..len]);
@@ -132,6 +132,17 @@ impl Command for GetCompanyInfoContentCmd {
         body.extend_from_slice(&self.length.to_le_bytes());
         body.extend_from_slice(&0u32.to_le_bytes());
         body
+    }
+
+    /// 文件名无法用 GBK 编码时提前报错（与参考实现 `encode("gbk")` 抛错一致）。
+    fn validate(&self) -> Result<()> {
+        if crate::codec::gbk::encode_gbk_checked(&self.filename).is_none() {
+            return Err(TdxError::Decode(format!(
+                "公司信息文件名无法用 GBK 编码: {}",
+                self.filename
+            )));
+        }
+        Ok(())
     }
 
     fn parse_response(&self, body: &[u8]) -> Result<Self::Response> {
@@ -144,8 +155,10 @@ impl Command for GetCompanyInfoContentCmd {
             .get(12..12 + length)
             .ok_or_else(|| TdxError::Decode("company_info_content body: 数据不足".into()))?;
 
-        let (text, _, _) = encoding_rs::GBK.decode(content);
-        Ok(text.to_string())
+        // 与参考实现一致：`content.decode("gbk", errors="replace")`。
+        // 不能直接用 encoding_rs 的 GBK 解码器：它会把 CPython 视为非法的
+        // 双字节序列解成私用区字符，而参考实现会替换成 U+FFFD。
+        Ok(crate::codec::gbk::decode_gbk(content))
     }
 }
 
@@ -200,6 +213,20 @@ mod tests {
     }
 
     #[test]
+    fn content_replaces_unmapped_gbk_pairs() {
+        // 0xA1 0x40 在 CPython 的 gbk 编解码器里是未映射序列：
+        // 参考实现解成 U+FFFD，而 WHATWG 解码器会解成私用区字符。
+        let mut body = vec![0u8; 12];
+        let payload = [0xA1u8, 0x40, 0x61u8, 0x62u8];
+        body[10..12].copy_from_slice(&(payload.len() as u16).to_le_bytes());
+        body.extend_from_slice(&payload);
+
+        let cmd = GetCompanyInfoContentCmd::new(Market::Sh, "600000", "600000.txt", 0, 4);
+        let text = cmd.parse_response(&body).unwrap();
+        assert_eq!(text, "\u{FFFD}@ab");
+    }
+
+    #[test]
     fn request_bytes() {
         let cat = GetCompanyInfoCategoryCmd::new(Market::Sh, "600000");
         assert_eq!(
@@ -215,6 +242,15 @@ mod tests {
         expected.extend_from_slice(&50u32.to_le_bytes());
         expected.extend_from_slice(&0u32.to_le_bytes());
         assert_eq!(content.build_request(), expected);
+    }
+
+    #[test]
+    fn validate_rejects_filename_that_is_not_gbk_encodable() {
+        // U+20AC（欧元符号）不在 GBK 码表内。
+        let cmd = GetCompanyInfoContentCmd::new(Market::Sh, "600000", "a\u{20AC}.txt", 0, 10);
+        assert!(cmd.validate().is_err());
+        let ok = GetCompanyInfoContentCmd::new(Market::Sh, "600000", "600000.txt", 0, 10);
+        assert!(ok.validate().is_ok());
     }
 
     #[test]

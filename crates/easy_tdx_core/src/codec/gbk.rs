@@ -174,6 +174,21 @@ pub fn encode_gbk(text: &str) -> Vec<u8> {
     bytes.into_owned()
 }
 
+/// GBK 编码，字符无法用 CPython 的 `gbk` 编码时返回 `None`
+/// （对应 Python `text.encode("gbk")` 抛出 `UnicodeEncodeError`）。
+///
+/// `encoding_rs` 的 GBK 编码器是 WHATWG 版本：例如 U+20AC（欧元符号）会被
+/// 编成 `0x80`，而 CPython 的 `gbk` 直接拒绝该字符。这里用「编码后再用
+/// CPython 兼容的解码器解回来」的方式判断，保证发出去的字节与参考实现一致。
+pub fn encode_gbk_checked(text: &str) -> Option<Vec<u8>> {
+    let bytes = encode_gbk(text);
+    if decode_gbk(&bytes) == text {
+        Some(bytes)
+    } else {
+        None
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

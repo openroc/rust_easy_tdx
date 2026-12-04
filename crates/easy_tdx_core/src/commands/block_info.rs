@@ -82,8 +82,17 @@ impl Command for GetBlockInfoMetaCmd {
         }
 
         let size = u32::from_le_bytes([body[0], body[1], body[2], body[3]]);
-        let hash = String::from_utf8_lossy(&body[5..37])
-            .trim_end_matches('\0')
+        // 与参考实现一致：严格 ASCII 解码（非法字节报错），并去掉两端的 NUL。
+        let hash_bytes = &body[5..37];
+        if let Some(bad) = hash_bytes.iter().position(|b| !b.is_ascii()) {
+            return Err(TdxError::Decode(format!(
+                "GetBlockInfoMeta hash 含非 ASCII 字节: 0x{:02X} (偏移 {bad})",
+                hash_bytes[bad]
+            )));
+        }
+        let hash = std::str::from_utf8(hash_bytes)
+            .map_err(|e| TdxError::Decode(format!("GetBlockInfoMeta hash 解码失败: {e}")))?
+            .trim_matches('\0')
             .to_string();
 
         Ok(BlockInfoMeta { size, hash })
@@ -162,6 +171,24 @@ mod tests {
         let meta = cmd.parse_response(&body).unwrap();
         assert_eq!(meta.size, 1234);
         assert_eq!(meta.hash, "0123456789abcdef0123456789abcdef");
+    }
+
+    #[test]
+    fn parse_meta_strips_nul_on_both_ends() {
+        let mut body = vec![0u8; 38];
+        body[0..4].copy_from_slice(&7u32.to_le_bytes());
+        body[5..37].copy_from_slice(b"\x00abcdef0123456789abcdef01234501\x00");
+        let cmd = GetBlockInfoMetaCmd::new("block_zs.dat");
+        let meta = cmd.parse_response(&body).unwrap();
+        assert_eq!(meta.hash, "abcdef0123456789abcdef01234501");
+    }
+
+    #[test]
+    fn parse_meta_rejects_non_ascii_hash() {
+        let mut body = vec![0u8; 38];
+        body[5..37].copy_from_slice(b"0123456789abcdef0123456789abcde\xff");
+        let cmd = GetBlockInfoMetaCmd::new("block_zs.dat");
+        assert!(cmd.parse_response(&body).is_err());
     }
 
     #[test]
