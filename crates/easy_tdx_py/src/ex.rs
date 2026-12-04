@@ -29,19 +29,22 @@ use pyo3::types::{PyDict, PyList};
 use crate::py_err;
 
 /// 构造 Python `datetime.datetime`。
-fn py_datetime<'py>(py: Python<'py>, dt: &MacDateTime) -> PyResult<Bound<'py, PyAny>> {
+pub(crate) fn py_datetime<'py>(py: Python<'py>, dt: &MacDateTime) -> PyResult<Bound<'py, PyAny>> {
     let cls = py.import("datetime")?.getattr("datetime")?;
     cls.call1((dt.year, dt.month, dt.day, dt.hour, dt.minute, dt.second))
 }
 
 /// 构造 Python `datetime.time`。
-fn py_time<'py>(py: Python<'py>, t: &MacTime) -> PyResult<Bound<'py, PyAny>> {
+pub(crate) fn py_time<'py>(py: Python<'py>, t: &MacTime) -> PyResult<Bound<'py, PyAny>> {
     let cls = py.import("datetime")?.getattr("time")?;
     cls.call1((t.hour, t.minute, t.second))
 }
 
 /// MAC 自定义字段报价行 → dict（字段平铺到顶层）。
-fn mac_quote_field_to_dict<'py>(py: Python<'py>, q: MacQuoteField) -> PyResult<Bound<'py, PyDict>> {
+pub(crate) fn mac_quote_field_to_dict<'py>(
+    py: Python<'py>,
+    q: MacQuoteField,
+) -> PyResult<Bound<'py, PyDict>> {
     let d = PyDict::new(py);
     d.set_item("market", q.market)?;
     d.set_item("code", q.code)?;
@@ -58,7 +61,7 @@ fn mac_quote_field_to_dict<'py>(py: Python<'py>, q: MacQuoteField) -> PyResult<B
 }
 
 /// MAC K 线 → dict。
-fn mac_bar_to_dict<'py>(py: Python<'py>, b: MacBar) -> PyResult<Bound<'py, PyDict>> {
+pub(crate) fn mac_bar_to_dict<'py>(py: Python<'py>, b: MacBar) -> PyResult<Bound<'py, PyDict>> {
     let d = PyDict::new(py);
     d.set_item("datetime", py_datetime(py, &b.datetime)?)?;
     d.set_item("open", b.open)?;
@@ -72,7 +75,7 @@ fn mac_bar_to_dict<'py>(py: Python<'py>, b: MacBar) -> PyResult<Bound<'py, PyDic
 }
 
 /// MAC 逐笔成交 → dict。
-fn mac_transaction_to_dict<'py>(
+pub(crate) fn mac_transaction_to_dict<'py>(
     py: Python<'py>,
     t: MacTransaction,
 ) -> PyResult<Bound<'py, PyDict>> {
@@ -86,7 +89,10 @@ fn mac_transaction_to_dict<'py>(
 }
 
 /// MAC 分时图 → dict（`charts` 为逐点列表）。
-fn mac_tick_chart_to_dict<'py>(py: Python<'py>, c: MacTickChart) -> PyResult<Bound<'py, PyDict>> {
+pub(crate) fn mac_tick_chart_to_dict<'py>(
+    py: Python<'py>,
+    c: MacTickChart,
+) -> PyResult<Bound<'py, PyDict>> {
     let d = PyDict::new(py);
     d.set_item("market", c.market)?;
     d.set_item("code", c.code)?;
@@ -114,7 +120,10 @@ fn mac_tick_chart_to_dict<'py>(py: Python<'py>, c: MacTickChart) -> PyResult<Bou
     Ok(d)
 }
 
-fn ex_market_to_dict<'py>(py: Python<'py>, m: ExMarketInfo) -> PyResult<Bound<'py, PyDict>> {
+pub(crate) fn ex_market_to_dict<'py>(
+    py: Python<'py>,
+    m: ExMarketInfo,
+) -> PyResult<Bound<'py, PyDict>> {
     let d = PyDict::new(py);
     d.set_item("market", m.market)?;
     d.set_item("category", m.category)?;
@@ -123,7 +132,7 @@ fn ex_market_to_dict<'py>(py: Python<'py>, m: ExMarketInfo) -> PyResult<Bound<'p
     Ok(d)
 }
 
-fn ex_instrument_info_to_dict<'py>(
+pub(crate) fn ex_instrument_info_to_dict<'py>(
     py: Python<'py>,
     s: ExInstrumentInfo,
 ) -> PyResult<Bound<'py, PyDict>> {
@@ -136,7 +145,10 @@ fn ex_instrument_info_to_dict<'py>(
     Ok(d)
 }
 
-fn ex_quote_to_dict<'py>(py: Python<'py>, q: ExInstrumentQuote) -> PyResult<Bound<'py, PyDict>> {
+pub(crate) fn ex_quote_to_dict<'py>(
+    py: Python<'py>,
+    q: ExInstrumentQuote,
+) -> PyResult<Bound<'py, PyDict>> {
     let d = PyDict::new(py);
     d.set_item("market", q.market)?;
     d.set_item("code", q.code)?;
@@ -174,7 +186,10 @@ fn ex_quote_to_dict<'py>(py: Python<'py>, q: ExInstrumentQuote) -> PyResult<Boun
     Ok(d)
 }
 
-fn ex_bar_to_dict<'py>(py: Python<'py>, b: ExInstrumentBar) -> PyResult<Bound<'py, PyDict>> {
+pub(crate) fn ex_bar_to_dict<'py>(
+    py: Python<'py>,
+    b: ExInstrumentBar,
+) -> PyResult<Bound<'py, PyDict>> {
     let d = PyDict::new(py);
     d.set_item("open", b.open)?;
     d.set_item("high", b.high)?;
@@ -191,7 +206,10 @@ fn ex_bar_to_dict<'py>(py: Python<'py>, b: ExInstrumentBar) -> PyResult<Bound<'p
     Ok(d)
 }
 
-fn ex_minute_to_dict<'py>(py: Python<'py>, b: ExMinuteBar) -> PyResult<Bound<'py, PyDict>> {
+pub(crate) fn ex_minute_to_dict<'py>(
+    py: Python<'py>,
+    b: ExMinuteBar,
+) -> PyResult<Bound<'py, PyDict>> {
     let d = PyDict::new(py);
     d.set_item("hour", b.hour)?;
     d.set_item("minute", b.minute)?;
@@ -202,7 +220,7 @@ fn ex_minute_to_dict<'py>(py: Python<'py>, b: ExMinuteBar) -> PyResult<Bound<'py
     Ok(d)
 }
 
-fn ex_transaction_to_dict<'py>(
+pub(crate) fn ex_transaction_to_dict<'py>(
     py: Python<'py>,
     t: ExTransactionRecord,
 ) -> PyResult<Bound<'py, PyDict>> {
@@ -218,7 +236,10 @@ fn ex_transaction_to_dict<'py>(
 }
 
 /// 行情列表行：按键的插入顺序还原为 Python dict（等价参考实现的 OrderedDict）。
-fn ex_quote_row_to_dict<'py>(py: Python<'py>, row: ExQuoteListRow) -> PyResult<Bound<'py, PyDict>> {
+pub(crate) fn ex_quote_row_to_dict<'py>(
+    py: Python<'py>,
+    row: ExQuoteListRow,
+) -> PyResult<Bound<'py, PyDict>> {
     let d = PyDict::new(py);
     for (key, value) in row.fields {
         match value {
@@ -614,20 +635,20 @@ impl PyExTdxClient {
 }
 
 /// MAC `Period` 枚举值 → Rust 枚举。
-fn period_enum(value: u16) -> easy_tdx_core::models::mac_enums::Period {
+pub(crate) fn period_enum(value: u16) -> easy_tdx_core::models::mac_enums::Period {
     easy_tdx_core::models::mac_enums::Period::from_u16(value)
         .unwrap_or(easy_tdx_core::models::mac_enums::Period::Daily)
 }
 
 /// MAC `Adjust` 枚举值 → Rust 枚举。
-fn adjust_enum(value: u8) -> easy_tdx_core::models::mac_enums::Adjust {
+pub(crate) fn adjust_enum(value: u8) -> easy_tdx_core::models::mac_enums::Adjust {
     easy_tdx_core::models::mac_enums::Adjust::from_u8(value)
         .unwrap_or(easy_tdx_core::models::mac_enums::Adjust::None)
 }
 
 /// 解析扩展行情市场列表响应体。
 #[pyfunction]
-fn parse_ex_markets(body: &[u8]) -> PyResult<Vec<Py<PyDict>>> {
+pub(crate) fn parse_ex_markets(body: &[u8]) -> PyResult<Vec<Py<PyDict>>> {
     let rows = GetExMarketsCmd.parse_response(body).map_err(py_err)?;
     Python::with_gil(|py| {
         rows.into_iter()
@@ -638,13 +659,13 @@ fn parse_ex_markets(body: &[u8]) -> PyResult<Vec<Py<PyDict>>> {
 
 /// 解析扩展行情商品总数响应体。
 #[pyfunction]
-fn parse_ex_instrument_count(body: &[u8]) -> PyResult<u32> {
+pub(crate) fn parse_ex_instrument_count(body: &[u8]) -> PyResult<u32> {
     GetExInstrumentCountCmd.parse_response(body).map_err(py_err)
 }
 
 /// 解析扩展行情商品信息响应体。
 #[pyfunction]
-fn parse_ex_instrument_info(body: &[u8]) -> PyResult<Vec<Py<PyDict>>> {
+pub(crate) fn parse_ex_instrument_info(body: &[u8]) -> PyResult<Vec<Py<PyDict>>> {
     let rows = GetExInstrumentInfoCmd::new(0, 0)
         .parse_response(body)
         .map_err(py_err)?;
@@ -657,7 +678,7 @@ fn parse_ex_instrument_info(body: &[u8]) -> PyResult<Vec<Py<PyDict>>> {
 
 /// 解析扩展行情五档报价响应体。
 #[pyfunction]
-fn parse_ex_instrument_quote(body: &[u8]) -> PyResult<Option<Py<PyDict>>> {
+pub(crate) fn parse_ex_instrument_quote(body: &[u8]) -> PyResult<Option<Py<PyDict>>> {
     let quote = GetExInstrumentQuoteCmd::new(0, String::new())
         .parse_response(body)
         .map_err(py_err)?;
@@ -671,7 +692,10 @@ fn parse_ex_instrument_quote(body: &[u8]) -> PyResult<Option<Py<PyDict>>> {
 /// 解析扩展行情行情列表响应体（需指定类别：3=期货，2=港股）。
 #[pyfunction]
 #[pyo3(signature = (body, category))]
-fn parse_ex_instrument_quote_list(body: &[u8], category: i32) -> PyResult<Vec<Py<PyDict>>> {
+pub(crate) fn parse_ex_instrument_quote_list(
+    body: &[u8],
+    category: i32,
+) -> PyResult<Vec<Py<PyDict>>> {
     let rows = GetExInstrumentQuoteListCmd::new(0, category, 0, 0)
         .parse_response(body)
         .map_err(py_err)?;
@@ -685,7 +709,7 @@ fn parse_ex_instrument_quote_list(body: &[u8], category: i32) -> PyResult<Vec<Py
 /// 解析扩展行情 K 线响应体（需指定 category 以确定时间戳格式）。
 #[pyfunction]
 #[pyo3(signature = (body, category))]
-fn parse_ex_instrument_bars(body: &[u8], category: i32) -> PyResult<Vec<Py<PyDict>>> {
+pub(crate) fn parse_ex_instrument_bars(body: &[u8], category: i32) -> PyResult<Vec<Py<PyDict>>> {
     let rows = GetExInstrumentBarsCmd::new(category, 0, String::new(), 0, 0)
         .parse_response(body)
         .map_err(py_err)?;
@@ -698,7 +722,7 @@ fn parse_ex_instrument_bars(body: &[u8], category: i32) -> PyResult<Vec<Py<PyDic
 
 /// 解析扩展行情历史 K 线响应体。
 #[pyfunction]
-fn parse_ex_history_bars_range(body: &[u8]) -> PyResult<Vec<Py<PyDict>>> {
+pub(crate) fn parse_ex_history_bars_range(body: &[u8]) -> PyResult<Vec<Py<PyDict>>> {
     let rows = GetExHistoryInstrumentBarsRangeCmd::new(0, String::new(), 0, 0)
         .parse_response(body)
         .map_err(py_err)?;
@@ -711,7 +735,7 @@ fn parse_ex_history_bars_range(body: &[u8]) -> PyResult<Vec<Py<PyDict>>> {
 
 /// 解析扩展行情当日分时响应体。
 #[pyfunction]
-fn parse_ex_minute_time(body: &[u8]) -> PyResult<Vec<Py<PyDict>>> {
+pub(crate) fn parse_ex_minute_time(body: &[u8]) -> PyResult<Vec<Py<PyDict>>> {
     let rows = GetExMinuteTimeDataCmd::new(0, String::new())
         .parse_response(body)
         .map_err(py_err)?;
@@ -724,7 +748,7 @@ fn parse_ex_minute_time(body: &[u8]) -> PyResult<Vec<Py<PyDict>>> {
 
 /// 解析扩展行情历史分时响应体。
 #[pyfunction]
-fn parse_ex_history_minute_time(body: &[u8]) -> PyResult<Vec<Py<PyDict>>> {
+pub(crate) fn parse_ex_history_minute_time(body: &[u8]) -> PyResult<Vec<Py<PyDict>>> {
     let rows = GetExHistoryMinuteTimeDataCmd::new(0, String::new(), 0)
         .parse_response(body)
         .map_err(py_err)?;
@@ -737,7 +761,7 @@ fn parse_ex_history_minute_time(body: &[u8]) -> PyResult<Vec<Py<PyDict>>> {
 
 /// 解析扩展行情当日逐笔成交响应体。
 #[pyfunction]
-fn parse_ex_transaction_data(body: &[u8]) -> PyResult<Vec<Py<PyDict>>> {
+pub(crate) fn parse_ex_transaction_data(body: &[u8]) -> PyResult<Vec<Py<PyDict>>> {
     let rows = GetExTransactionDataCmd::new(0, String::new(), 0, 0)
         .parse_response(body)
         .map_err(py_err)?;
@@ -750,7 +774,7 @@ fn parse_ex_transaction_data(body: &[u8]) -> PyResult<Vec<Py<PyDict>>> {
 
 /// 解析扩展行情历史逐笔成交响应体。
 #[pyfunction]
-fn parse_ex_history_transaction_data(body: &[u8]) -> PyResult<Vec<Py<PyDict>>> {
+pub(crate) fn parse_ex_history_transaction_data(body: &[u8]) -> PyResult<Vec<Py<PyDict>>> {
     let rows = GetExHistoryTransactionDataCmd::new(0, String::new(), 0, 0, 0)
         .parse_response(body)
         .map_err(py_err)?;

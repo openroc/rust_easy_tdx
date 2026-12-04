@@ -448,7 +448,7 @@ impl Drop for TdxConnection {
 }
 
 /// 进程启动以来的毫秒数（用于心跳的空闲判断）。
-fn now_millis() -> u64 {
+pub(crate) fn now_millis() -> u64 {
     static START: std::sync::OnceLock<Instant> = std::sync::OnceLock::new();
     let start = START.get_or_init(Instant::now);
     start.elapsed().as_millis() as u64

@@ -98,6 +98,20 @@ def _fetch_batch(
     return client.get_history_transaction_data(market, code, ymd, offset, page_size)
 
 
+async def _fetch_batch_async(
+    client: Any,
+    market: int,
+    code: str,
+    ymd: int | None,
+    offset: int,
+    page_size: int,
+) -> list[dict[str, Any]]:
+    """执行一次 ex 协议逐笔成交请求（异步版）。"""
+    if ymd is None:
+        return await client.get_transaction_data(market, code, offset, page_size)
+    return await client.get_history_transaction_data(market, code, ymd, offset, page_size)
+
+
 def _raw_signature(rec: dict[str, Any]) -> tuple[Any, ...]:
     """原始逐笔成交记录的内容特征。"""
     return (
@@ -166,6 +180,78 @@ def fetch_all_hk_transactions(
     offset = start
     for _ in range(_HK_TRANSACTION_MAX_PAGES):
         batch = _fetch_batch(client, market, code, ymd, offset, _HK_TRANSACTION_PAGE_SIZE)
+        if not batch:
+            break
+        head = _page_head(batch)
+        if head in seen_page_heads:
+            # 同上：服务器重复返回同一页时停止翻页。
+            break
+        seen_page_heads.add(head)
+        raw_records.extend(batch)
+        offset += len(batch)
+        if len(batch) < _HK_TRANSACTION_PAGE_SIZE:
+            break
+    return [_map_record(r) for r in raw_records]
+
+
+async def fetch_hk_transactions_async(
+    client: Any,
+    market: int,
+    code: str,
+    query_date: date | None,
+    start: int,
+    count: int,
+) -> list[HkTransaction]:
+    """获取港股逐笔成交（自动分页）——异步版。
+
+    与 :func:`fetch_hk_transactions` 逻辑逐行一致，仅把协议调用改成 ``await``。
+    """
+    ymd = _to_ymd(query_date)
+
+    raw_records: list[dict[str, Any]] = []
+    seen_page_heads: set[tuple[Any, ...]] = set()
+    fetched = 0
+    offset = start
+    while fetched < count:
+        page_size = min(count - fetched, _HK_TRANSACTION_PAGE_SIZE)
+        batch = await _fetch_batch_async(client, market, code, ymd, offset, page_size)
+        if not batch:
+            break
+        head = _page_head(batch)
+        if head in seen_page_heads:
+            # 服务器翻页越界时会重复返回同一页：整页内容重复，据此停止翻页，
+            # 避免把同一页累积多份。注意只按“页首重复”判断，页面内内容完全
+            # 相同的两笔**真实**成交（同秒同价同量）不会被合并。
+            break
+        seen_page_heads.add(head)
+        raw_records.extend(batch)
+        fetched += len(batch)
+        offset += len(batch)
+        if len(batch) < page_size:
+            break
+    return [_map_record(r) for r in raw_records]
+
+
+async def fetch_all_hk_transactions_async(
+    client: Any,
+    market: int,
+    code: str,
+    query_date: date | None,
+    start: int = 0,
+) -> list[HkTransaction]:
+    """获取港股某日**全部**逐笔成交（自动翻页直至末页）——异步版。
+
+    与 :func:`fetch_all_hk_transactions` 逻辑逐行一致，仅把协议调用改成 ``await``。
+    """
+    ymd = _to_ymd(query_date)
+
+    raw_records: list[dict[str, Any]] = []
+    seen_page_heads: set[tuple[Any, ...]] = set()
+    offset = start
+    for _ in range(_HK_TRANSACTION_MAX_PAGES):
+        batch = await _fetch_batch_async(
+            client, market, code, ymd, offset, _HK_TRANSACTION_PAGE_SIZE
+        )
         if not batch:
             break
         head = _page_head(batch)

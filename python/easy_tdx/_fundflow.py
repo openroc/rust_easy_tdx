@@ -6,13 +6,14 @@
 
 from __future__ import annotations
 
-from typing import Any, Callable
+from typing import Any, Awaitable, Callable
 
 __all__ = [
     "FUND_FLOW_COLUMNS",
     "HISTORICAL_FUND_FLOW_COLUMNS",
     "classify_fund_flow",
     "collect_transaction_records",
+    "collect_transaction_records_async",
     "historical_fund_flow",
 ]
 
@@ -108,6 +109,51 @@ def collect_transaction_records(
 
     while start < max_start:
         records = fetch_page(start, page_size)
+        if not records:
+            break
+
+        page_sig = (
+            _record_signature(records[0]),
+            _record_signature(records[-1]),
+        )
+        if page_sig in seen_pages:
+            break
+        seen_pages.add(page_sig)
+
+        new_count = 0
+        for record in records:
+            sig = _record_signature(record)
+            if sig not in seen:
+                seen.add(sig)
+                all_records.append(record)
+                new_count += 1
+
+        if new_count == 0:
+            break
+
+        start += len(records)
+        if len(records) < 100:
+            break
+
+    return all_records
+
+
+async def collect_transaction_records_async(
+    fetch_page: Callable[[int, int], Awaitable[list[dict[str, Any]]]],
+    page_size: int,
+    max_start: int = 10000,
+) -> list[dict[str, Any]]:
+    """异步版 :func:`collect_transaction_records`（逐笔成交分页抓取 + 去重）。
+
+    逻辑与同步版完全一致，只是 ``fetch_page`` 是协程函数。
+    """
+    all_records: list[dict[str, Any]] = []
+    seen: set[tuple[int, int, float, int, int, int]] = set()
+    seen_pages: set[tuple[Any, Any]] = set()
+    start = 0
+
+    while start < max_start:
+        records = await fetch_page(start, page_size)
         if not records:
             break
 

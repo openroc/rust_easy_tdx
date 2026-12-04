@@ -1,6 +1,7 @@
 use std::thread;
 use std::time::Duration;
 
+pub mod async_client;
 pub mod ex;
 pub mod mac;
 

@@ -54,22 +54,28 @@ const MAC_PORT: u16 = 7709;
 // 基础类型转换
 // ===========================================================================
 
-fn datetime_to_py<'py>(py: Python<'py>, dt: &MacDateTime) -> PyResult<Bound<'py, PyAny>> {
+pub(crate) fn datetime_to_py<'py>(
+    py: Python<'py>,
+    dt: &MacDateTime,
+) -> PyResult<Bound<'py, PyAny>> {
     let cls = py.import("datetime")?.getattr("datetime")?;
     cls.call1((dt.year, dt.month, dt.day, dt.hour, dt.minute, dt.second))
 }
 
-fn time_to_py<'py>(py: Python<'py>, t: &MacTime) -> PyResult<Bound<'py, PyAny>> {
+pub(crate) fn time_to_py<'py>(py: Python<'py>, t: &MacTime) -> PyResult<Bound<'py, PyAny>> {
     let cls = py.import("datetime")?.getattr("time")?;
     cls.call1((t.hour, t.minute, t.second))
 }
 
-fn date_to_py<'py>(py: Python<'py>, d: &MacDate) -> PyResult<Bound<'py, PyAny>> {
+pub(crate) fn date_to_py<'py>(py: Python<'py>, d: &MacDate) -> PyResult<Bound<'py, PyAny>> {
     let cls = py.import("datetime")?.getattr("date")?;
     cls.call1((d.year, d.month, d.day))
 }
 
-fn field_value_to_py<'py>(py: Python<'py>, value: &MacFieldValue) -> PyResult<Bound<'py, PyAny>> {
+pub(crate) fn field_value_to_py<'py>(
+    py: Python<'py>,
+    value: &MacFieldValue,
+) -> PyResult<Bound<'py, PyAny>> {
     Ok(match value {
         MacFieldValue::F32(v) => (*v as f64).into_pyobject(py)?.into_any(),
         MacFieldValue::U32(v) => v.into_pyobject(py)?.into_any(),
@@ -80,7 +86,10 @@ fn field_value_to_py<'py>(py: Python<'py>, value: &MacFieldValue) -> PyResult<Bo
 
 /// `MacQuoteField` → 行字典（字段值**平铺**到顶层，与参考实现的
 /// `_flatten_quote_fields` 一致）。
-fn quote_to_dict<'py>(py: Python<'py>, q: &MacQuoteField) -> PyResult<Bound<'py, PyDict>> {
+pub(crate) fn quote_to_dict<'py>(
+    py: Python<'py>,
+    q: &MacQuoteField,
+) -> PyResult<Bound<'py, PyDict>> {
     let d = PyDict::new(py);
     d.set_item("market", q.market)?;
     d.set_item("code", q.code.as_str())?;
@@ -91,7 +100,7 @@ fn quote_to_dict<'py>(py: Python<'py>, q: &MacQuoteField) -> PyResult<Bound<'py,
     Ok(d)
 }
 
-fn bar_to_dict<'py>(py: Python<'py>, b: &MacBar) -> PyResult<Bound<'py, PyDict>> {
+pub(crate) fn bar_to_dict<'py>(py: Python<'py>, b: &MacBar) -> PyResult<Bound<'py, PyDict>> {
     let d = PyDict::new(py);
     d.set_item("datetime", datetime_to_py(py, &b.datetime)?)?;
     d.set_item("open", b.open as f64)?;
@@ -104,7 +113,7 @@ fn bar_to_dict<'py>(py: Python<'py>, b: &MacBar) -> PyResult<Bound<'py, PyDict>>
     Ok(d)
 }
 
-fn tick_to_dict<'py>(py: Python<'py>, t: &MacTick) -> PyResult<Bound<'py, PyDict>> {
+pub(crate) fn tick_to_dict<'py>(py: Python<'py>, t: &MacTick) -> PyResult<Bound<'py, PyDict>> {
     let d = PyDict::new(py);
     d.set_item("time", time_to_py(py, &t.time)?)?;
     d.set_item("price", t.price as f64)?;
@@ -114,7 +123,10 @@ fn tick_to_dict<'py>(py: Python<'py>, t: &MacTick) -> PyResult<Bound<'py, PyDict
     Ok(d)
 }
 
-fn tick_chart_to_dict<'py>(py: Python<'py>, c: &MacTickChart) -> PyResult<Bound<'py, PyDict>> {
+pub(crate) fn tick_chart_to_dict<'py>(
+    py: Python<'py>,
+    c: &MacTickChart,
+) -> PyResult<Bound<'py, PyDict>> {
     let d = PyDict::new(py);
     d.set_item("market", c.market)?;
     d.set_item("code", c.code.as_str())?;
@@ -137,7 +149,7 @@ fn tick_chart_to_dict<'py>(py: Python<'py>, c: &MacTickChart) -> PyResult<Bound<
     Ok(d)
 }
 
-fn multi_tick_day_to_dict<'py>(
+pub(crate) fn multi_tick_day_to_dict<'py>(
     py: Python<'py>,
     day: &MacMultiTickDay,
 ) -> PyResult<Bound<'py, PyDict>> {
@@ -153,7 +165,7 @@ fn multi_tick_day_to_dict<'py>(
     Ok(d)
 }
 
-fn multi_tick_chart_to_dict<'py>(
+pub(crate) fn multi_tick_chart_to_dict<'py>(
     py: Python<'py>,
     c: &MacMultiTickChart,
 ) -> PyResult<Bound<'py, PyDict>> {
@@ -179,7 +191,10 @@ fn multi_tick_chart_to_dict<'py>(
     Ok(d)
 }
 
-fn transaction_to_dict<'py>(py: Python<'py>, t: &MacTransaction) -> PyResult<Bound<'py, PyDict>> {
+pub(crate) fn transaction_to_dict<'py>(
+    py: Python<'py>,
+    t: &MacTransaction,
+) -> PyResult<Bound<'py, PyDict>> {
     let d = PyDict::new(py);
     d.set_item("time", time_to_py(py, &t.time)?)?;
     d.set_item("price", t.price as f64)?;
@@ -189,7 +204,10 @@ fn transaction_to_dict<'py>(py: Python<'py>, t: &MacTransaction) -> PyResult<Bou
     Ok(d)
 }
 
-fn symbol_info_to_dict<'py>(py: Python<'py>, info: &MacSymbolInfo) -> PyResult<Bound<'py, PyDict>> {
+pub(crate) fn symbol_info_to_dict<'py>(
+    py: Python<'py>,
+    info: &MacSymbolInfo,
+) -> PyResult<Bound<'py, PyDict>> {
     let d = PyDict::new(py);
     d.set_item("market", info.market)?;
     d.set_item("code", info.code.as_str())?;
@@ -214,7 +232,10 @@ fn symbol_info_to_dict<'py>(py: Python<'py>, info: &MacSymbolInfo) -> PyResult<B
     Ok(d)
 }
 
-fn board_info_to_dict<'py>(py: Python<'py>, b: &BoardInfo) -> PyResult<Bound<'py, PyDict>> {
+pub(crate) fn board_info_to_dict<'py>(
+    py: Python<'py>,
+    b: &BoardInfo,
+) -> PyResult<Bound<'py, PyDict>> {
     let d = PyDict::new(py);
     d.set_item("market", b.market)?;
     d.set_item("code", b.code.as_str())?;
@@ -231,7 +252,10 @@ fn board_info_to_dict<'py>(py: Python<'py>, b: &BoardInfo) -> PyResult<Bound<'py
     Ok(d)
 }
 
-fn auction_to_dict<'py>(py: Python<'py>, a: &AuctionItem) -> PyResult<Bound<'py, PyDict>> {
+pub(crate) fn auction_to_dict<'py>(
+    py: Python<'py>,
+    a: &AuctionItem,
+) -> PyResult<Bound<'py, PyDict>> {
     let d = PyDict::new(py);
     d.set_item("time", time_to_py(py, &a.time)?)?;
     d.set_item("price", a.price as f64)?;
@@ -240,7 +264,10 @@ fn auction_to_dict<'py>(py: Python<'py>, a: &AuctionItem) -> PyResult<Bound<'py,
     Ok(d)
 }
 
-fn unusual_to_dict<'py>(py: Python<'py>, u: &UnusualItem) -> PyResult<Bound<'py, PyDict>> {
+pub(crate) fn unusual_to_dict<'py>(
+    py: Python<'py>,
+    u: &UnusualItem,
+) -> PyResult<Bound<'py, PyDict>> {
     let d = PyDict::new(py);
     d.set_item("index", u.index)?;
     d.set_item("market", u.market)?;
@@ -253,7 +280,10 @@ fn unusual_to_dict<'py>(py: Python<'py>, u: &UnusualItem) -> PyResult<Bound<'py,
     Ok(d)
 }
 
-fn capital_flow_to_dict<'py>(py: Python<'py>, c: &CapitalFlowData) -> PyResult<Bound<'py, PyDict>> {
+pub(crate) fn capital_flow_to_dict<'py>(
+    py: Python<'py>,
+    c: &CapitalFlowData,
+) -> PyResult<Bound<'py, PyDict>> {
     let d = PyDict::new(py);
     d.set_item("date", c.date.as_str())?;
     d.set_item("main_in", c.main_in)?;
@@ -271,7 +301,10 @@ fn capital_flow_to_dict<'py>(py: Python<'py>, c: &CapitalFlowData) -> PyResult<B
     Ok(d)
 }
 
-fn belong_board_to_dict<'py>(py: Python<'py>, b: &BelongBoardInfo) -> PyResult<Bound<'py, PyDict>> {
+pub(crate) fn belong_board_to_dict<'py>(
+    py: Python<'py>,
+    b: &BelongBoardInfo,
+) -> PyResult<Bound<'py, PyDict>> {
     let d = PyDict::new(py);
     d.set_item("board_type", b.board_type)?;
     d.set_item("market", b.market)?;
@@ -282,14 +315,20 @@ fn belong_board_to_dict<'py>(py: Python<'py>, b: &BelongBoardInfo) -> PyResult<B
     Ok(d)
 }
 
-fn session_to_dict<'py>(py: Python<'py>, s: &MacSession) -> PyResult<Bound<'py, PyDict>> {
+pub(crate) fn session_to_dict<'py>(
+    py: Python<'py>,
+    s: &MacSession,
+) -> PyResult<Bound<'py, PyDict>> {
     let d = PyDict::new(py);
     d.set_item("open", s.open.as_str())?;
     d.set_item("close", s.close.as_str())?;
     Ok(d)
 }
 
-fn server_session_to_dict<'py>(py: Python<'py>, s: &ServerSession) -> PyResult<Bound<'py, PyDict>> {
+pub(crate) fn server_session_to_dict<'py>(
+    py: Python<'py>,
+    s: &ServerSession,
+) -> PyResult<Bound<'py, PyDict>> {
     let d = PyDict::new(py);
     d.set_item("today", s.today.as_str())?;
     d.set_item("last_trading_day", s.last_trading_day.as_str())?;
@@ -310,14 +349,20 @@ fn server_session_to_dict<'py>(py: Python<'py>, s: &ServerSession) -> PyResult<B
     Ok(d)
 }
 
-fn kline_offset_to_dict<'py>(py: Python<'py>, k: &KlineOffsetInfo) -> PyResult<Bound<'py, PyDict>> {
+pub(crate) fn kline_offset_to_dict<'py>(
+    py: Python<'py>,
+    k: &KlineOffsetInfo,
+) -> PyResult<Bound<'py, PyDict>> {
     let d = PyDict::new(py);
     d.set_item("total", k.total)?;
     d.set_item("returned", k.returned)?;
     Ok(d)
 }
 
-fn file_meta_to_dict<'py>(py: Python<'py>, f: &FileMeta) -> PyResult<Bound<'py, PyDict>> {
+pub(crate) fn file_meta_to_dict<'py>(
+    py: Python<'py>,
+    f: &FileMeta,
+) -> PyResult<Bound<'py, PyDict>> {
     let d = PyDict::new(py);
     d.set_item("offset", f.offset)?;
     d.set_item("size", f.size)?;
@@ -326,7 +371,10 @@ fn file_meta_to_dict<'py>(py: Python<'py>, f: &FileMeta) -> PyResult<Bound<'py, 
     Ok(d)
 }
 
-fn goods_item_to_dict<'py>(py: Python<'py>, g: &GoodsItem) -> PyResult<Bound<'py, PyDict>> {
+pub(crate) fn goods_item_to_dict<'py>(
+    py: Python<'py>,
+    g: &GoodsItem,
+) -> PyResult<Bound<'py, PyDict>> {
     let d = PyDict::new(py);
     d.set_item("name", g.name.as_str())?;
     d.set_item("category", g.category)?;
@@ -343,32 +391,32 @@ fn goods_item_to_dict<'py>(py: Python<'py>, g: &GoodsItem) -> PyResult<Bound<'py
 // 参数解析
 // ===========================================================================
 
-fn parse_period(value: u16) -> PyResult<Period> {
+pub(crate) fn parse_period(value: u16) -> PyResult<Period> {
     Period::from_u16(value)
         .ok_or_else(|| PyValueError::new_err(format!("invalid mac period: {value}")))
 }
 
-fn parse_adjust(value: u8) -> PyResult<Adjust> {
+pub(crate) fn parse_adjust(value: u8) -> PyResult<Adjust> {
     Adjust::from_u8(value)
         .ok_or_else(|| PyValueError::new_err(format!("invalid mac adjust: {value}")))
 }
 
-fn parse_board_type(value: u8) -> PyResult<BoardType> {
+pub(crate) fn parse_board_type(value: u8) -> PyResult<BoardType> {
     BoardType::from_u8(value)
         .ok_or_else(|| PyValueError::new_err(format!("invalid mac board type: {value}")))
 }
 
-fn parse_sort_type(value: u16) -> PyResult<SortType> {
+pub(crate) fn parse_sort_type(value: u16) -> PyResult<SortType> {
     SortType::from_u16(value)
         .ok_or_else(|| PyValueError::new_err(format!("invalid mac sort type: {value}")))
 }
 
-fn parse_sort_order(value: u8) -> PyResult<SortOrder> {
+pub(crate) fn parse_sort_order(value: u8) -> PyResult<SortOrder> {
     SortOrder::from_u8(value)
         .ok_or_else(|| PyValueError::new_err(format!("invalid mac sort order: {value}")))
 }
 
-fn parse_filter_types(values: Option<Vec<u8>>) -> PyResult<Vec<FilterType>> {
+pub(crate) fn parse_filter_types(values: Option<Vec<u8>>) -> PyResult<Vec<FilterType>> {
     let mut out = Vec::new();
     if let Some(list) = values {
         for v in list {
@@ -387,7 +435,7 @@ fn parse_filter_types(values: Option<Vec<u8>>) -> PyResult<Vec<FilterType>> {
 /// 非法日期（如 `20230230`、`0`）抛 `ValueError`：参考实现用
 /// `datetime.date(y, m, d)` 构造日期，同样会抛 `ValueError`；这里保持一致，
 /// 避免把非法日期发给服务端后只得到空数据。
-fn parse_date(value: Option<u32>) -> PyResult<Option<MacDate>> {
+pub(crate) fn parse_date(value: Option<u32>) -> PyResult<Option<MacDate>> {
     value.map(crate::parse_ymd_date).transpose()
 }
 
@@ -417,7 +465,7 @@ pub(crate) fn parse_fields(bits: Option<Vec<u32>>) -> PyResult<Option<FieldSelec
     Ok(Some(selection))
 }
 
-fn preset_from_name(name: &str) -> Option<PresetField> {
+pub(crate) fn preset_from_name(name: &str) -> Option<PresetField> {
     Some(match name {
         "NONE" => PresetField::None,
         "OHLC" => PresetField::Ohlc,
@@ -438,7 +486,7 @@ fn preset_from_name(name: &str) -> Option<PresetField> {
 
 /// 预定义字段集合的位号列表（供 Python 层校验枚举一致性）。
 #[pyfunction]
-fn mac_preset_field_bits(name: &str) -> PyResult<Vec<u16>> {
+pub(crate) fn mac_preset_field_bits(name: &str) -> PyResult<Vec<u16>> {
     let preset = preset_from_name(name)
         .ok_or_else(|| PyValueError::new_err(format!("unknown mac field preset: {name}")))?;
     Ok(preset.bits().into_iter().map(u16::from).collect())
@@ -888,14 +936,17 @@ impl MacClient {
 // ===========================================================================
 
 #[pyfunction]
-fn parse_mac_symbol_quotes<'py>(py: Python<'py>, body: &[u8]) -> PyResult<Vec<Bound<'py, PyDict>>> {
+pub(crate) fn parse_mac_symbol_quotes<'py>(
+    py: Python<'py>,
+    body: &[u8],
+) -> PyResult<Vec<Bound<'py, PyDict>>> {
     let cmd = SymbolQuotesCmd::new(vec![(1u16, String::new())], None).map_err(py_err)?;
     let quotes = cmd.parse_response(body).map_err(py_err)?;
     quotes.iter().map(|q| quote_to_dict(py, q)).collect()
 }
 
 #[pyfunction]
-fn parse_mac_board_members_quotes<'py>(
+pub(crate) fn parse_mac_board_members_quotes<'py>(
     py: Python<'py>,
     body: &[u8],
 ) -> PyResult<Vec<Bound<'py, PyDict>>> {
@@ -905,7 +956,7 @@ fn parse_mac_board_members_quotes<'py>(
 }
 
 #[pyfunction]
-fn parse_mac_symbol_bar<'py>(
+pub(crate) fn parse_mac_symbol_bar<'py>(
     py: Python<'py>,
     body: &[u8],
     period: u16,
@@ -924,28 +975,37 @@ fn parse_mac_symbol_bar<'py>(
 }
 
 #[pyfunction]
-fn parse_mac_board_list<'py>(py: Python<'py>, body: &[u8]) -> PyResult<Vec<Bound<'py, PyDict>>> {
+pub(crate) fn parse_mac_board_list<'py>(
+    py: Python<'py>,
+    body: &[u8],
+) -> PyResult<Vec<Bound<'py, PyDict>>> {
     let cmd = BoardListCmd::new(BoardType::All, 0, 0);
     let items = cmd.parse_response(body).map_err(py_err)?;
     items.iter().map(|b| board_info_to_dict(py, b)).collect()
 }
 
 #[pyfunction]
-fn parse_mac_kline_offset<'py>(py: Python<'py>, body: &[u8]) -> PyResult<Bound<'py, PyDict>> {
+pub(crate) fn parse_mac_kline_offset<'py>(
+    py: Python<'py>,
+    body: &[u8],
+) -> PyResult<Bound<'py, PyDict>> {
     let cmd = KlineOffsetCmd::new(0, 0);
     let info = cmd.parse_response(body).map_err(py_err)?;
     kline_offset_to_dict(py, &info)
 }
 
 #[pyfunction]
-fn parse_mac_server_info<'py>(py: Python<'py>, body: &[u8]) -> PyResult<Bound<'py, PyDict>> {
+pub(crate) fn parse_mac_server_info<'py>(
+    py: Python<'py>,
+    body: &[u8],
+) -> PyResult<Bound<'py, PyDict>> {
     let cmd = ServerInfoCmd::new();
     let info = cmd.parse_response(body).map_err(py_err)?;
     server_session_to_dict(py, &info)
 }
 
 #[pyfunction]
-fn parse_mac_symbol_auction<'py>(
+pub(crate) fn parse_mac_symbol_auction<'py>(
     py: Python<'py>,
     body: &[u8],
 ) -> PyResult<Vec<Bound<'py, PyDict>>> {
@@ -955,7 +1015,7 @@ fn parse_mac_symbol_auction<'py>(
 }
 
 #[pyfunction]
-fn parse_mac_symbol_belong_board<'py>(
+pub(crate) fn parse_mac_symbol_belong_board<'py>(
     py: Python<'py>,
     body: &[u8],
 ) -> PyResult<Vec<Bound<'py, PyDict>>> {
@@ -965,7 +1025,7 @@ fn parse_mac_symbol_belong_board<'py>(
 }
 
 #[pyfunction]
-fn parse_mac_symbol_capital_flow<'py>(
+pub(crate) fn parse_mac_symbol_capital_flow<'py>(
     py: Python<'py>,
     body: &[u8],
 ) -> PyResult<Option<Bound<'py, PyDict>>> {
@@ -978,21 +1038,27 @@ fn parse_mac_symbol_capital_flow<'py>(
 }
 
 #[pyfunction]
-fn parse_mac_symbol_info<'py>(py: Python<'py>, body: &[u8]) -> PyResult<Bound<'py, PyDict>> {
+pub(crate) fn parse_mac_symbol_info<'py>(
+    py: Python<'py>,
+    body: &[u8],
+) -> PyResult<Bound<'py, PyDict>> {
     let cmd = SymbolInfoCmd::new(1, String::new());
     let info = cmd.parse_response(body).map_err(py_err)?;
     symbol_info_to_dict(py, &info)
 }
 
 #[pyfunction]
-fn parse_mac_symbol_tick_chart<'py>(py: Python<'py>, body: &[u8]) -> PyResult<Bound<'py, PyDict>> {
+pub(crate) fn parse_mac_symbol_tick_chart<'py>(
+    py: Python<'py>,
+    body: &[u8],
+) -> PyResult<Bound<'py, PyDict>> {
     let cmd = SymbolTickChartCmd::new(1, String::new(), None);
     let chart = cmd.parse_response(body).map_err(py_err)?;
     tick_chart_to_dict(py, &chart)
 }
 
 #[pyfunction]
-fn parse_mac_symbol_transaction<'py>(
+pub(crate) fn parse_mac_symbol_transaction<'py>(
     py: Python<'py>,
     body: &[u8],
 ) -> PyResult<Vec<Bound<'py, PyDict>>> {
@@ -1002,42 +1068,54 @@ fn parse_mac_symbol_transaction<'py>(
 }
 
 #[pyfunction]
-fn parse_mac_tick_charts<'py>(py: Python<'py>, body: &[u8]) -> PyResult<Bound<'py, PyDict>> {
+pub(crate) fn parse_mac_tick_charts<'py>(
+    py: Python<'py>,
+    body: &[u8],
+) -> PyResult<Bound<'py, PyDict>> {
     let cmd = TickChartsCmd::new(1, String::new(), None, 5);
     let chart = cmd.parse_response(body).map_err(py_err)?;
     multi_tick_chart_to_dict(py, &chart)
 }
 
 #[pyfunction]
-fn parse_mac_unusual<'py>(py: Python<'py>, body: &[u8]) -> PyResult<Vec<Bound<'py, PyDict>>> {
+pub(crate) fn parse_mac_unusual<'py>(
+    py: Python<'py>,
+    body: &[u8],
+) -> PyResult<Vec<Bound<'py, PyDict>>> {
     let cmd = UnusualCmd::new(1, 0, 600);
     let items = cmd.parse_response(body).map_err(py_err)?;
     items.iter().map(|u| unusual_to_dict(py, u)).collect()
 }
 
 #[pyfunction]
-fn parse_mac_chart_sampling(body: &[u8]) -> PyResult<Vec<f64>> {
+pub(crate) fn parse_mac_chart_sampling(body: &[u8]) -> PyResult<Vec<f64>> {
     let cmd = ChartSamplingCmd::new(1, String::new());
     let prices = cmd.parse_response(body).map_err(py_err)?;
     Ok(prices.iter().map(|v| *v as f64).collect())
 }
 
 #[pyfunction]
-fn parse_mac_goods_list<'py>(py: Python<'py>, body: &[u8]) -> PyResult<Vec<Bound<'py, PyDict>>> {
+pub(crate) fn parse_mac_goods_list<'py>(
+    py: Python<'py>,
+    body: &[u8],
+) -> PyResult<Vec<Bound<'py, PyDict>>> {
     let cmd = GoodsListCmd::new(1, 0, 600).map_err(py_err)?;
     let items = cmd.parse_response(body).map_err(py_err)?;
     items.iter().map(|g| goods_item_to_dict(py, g)).collect()
 }
 
 #[pyfunction]
-fn parse_mac_file_list<'py>(py: Python<'py>, body: &[u8]) -> PyResult<Bound<'py, PyDict>> {
+pub(crate) fn parse_mac_file_list<'py>(
+    py: Python<'py>,
+    body: &[u8],
+) -> PyResult<Bound<'py, PyDict>> {
     let cmd = FileListCmd::new(String::new(), 0);
     let meta = cmd.parse_response(body).map_err(py_err)?;
     file_meta_to_dict(py, &meta)
 }
 
 #[pyfunction]
-fn parse_mac_file_download(body: &[u8]) -> PyResult<Vec<u8>> {
+pub(crate) fn parse_mac_file_download(body: &[u8]) -> PyResult<Vec<u8>> {
     let cmd = FileDownloadCmd::new(String::new(), 1, 0, 0);
     cmd.parse_response(body).map_err(py_err)
 }
@@ -1048,7 +1126,7 @@ fn parse_mac_file_download(body: &[u8]) -> PyResult<Vec<u8>> {
 
 /// 全部字段位定义（`bit` / `name` / `field_name` / `fmt` / `desc`）。
 #[pyfunction]
-fn mac_field_bits<'py>(py: Python<'py>) -> PyResult<Vec<Bound<'py, PyDict>>> {
+pub(crate) fn mac_field_bits<'py>(py: Python<'py>) -> PyResult<Vec<Bound<'py, PyDict>>> {
     let mut out = Vec::new();
     for def in easy_tdx_core::codec::bitmap::all_field_bits() {
         let d = PyDict::new(py);
@@ -1068,7 +1146,7 @@ fn mac_field_bits<'py>(py: Python<'py>) -> PyResult<Vec<Bound<'py, PyDict>>> {
 /// 构造 20 字节请求位图。
 #[pyfunction]
 #[pyo3(signature = (bits, exclude_flags=0))]
-fn mac_build_bitmap(bits: Vec<u8>, exclude_flags: u32) -> PyResult<Vec<u8>> {
+pub(crate) fn mac_build_bitmap(bits: Vec<u8>, exclude_flags: u32) -> PyResult<Vec<u8>> {
     if bits.iter().any(|&b| b > 159) {
         return Err(PyValueError::new_err(
             "invalid mac field bit (expected 0..=159)",
@@ -1082,7 +1160,7 @@ fn mac_build_bitmap(bits: Vec<u8>, exclude_flags: u32) -> PyResult<Vec<u8>> {
 
 /// Rust 侧枚举取值（`{枚举名: {成员名: 值}}`），供 Python 端做一致性校验。
 #[pyfunction]
-fn mac_enum_values<'py>(py: Python<'py>) -> PyResult<Bound<'py, PyDict>> {
+pub(crate) fn mac_enum_values<'py>(py: Python<'py>) -> PyResult<Bound<'py, PyDict>> {
     let out = PyDict::new(py);
 
     let put = |name: &str, items: Vec<(&str, i64)>| -> PyResult<()> {

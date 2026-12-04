@@ -47,6 +47,11 @@ Implemented:
   0.1/0.5/1.0/2.0s backoff and host failover to the known-host list,
   `ping_all()` latency probing
 - PyO3 `PyTdxClient` methods for the commands above
+- asynchronous TCP client (tokio): `async_conn` / `async_ex` transport layers with
+  byte-identical requests vs. the synchronous ones, plus the PyO3
+  `PyAsyncTdxClient` / `PyAsyncExTdxClient` / `PyAsyncMacClient` classes
+  (Python side: `AsyncTdxClient` / `AsyncExTdxClient` / `AsyncMacClient` /
+  `AsyncMacExClient` / `AsyncUnifiedTdxClient`)
 - exception layer: `TdxError` / `TdxConnectionError` / `TdxDecodeError` /
   `TdxCommandError` / `TdxFileNotFoundError` / `TdxOfflineError` / `TdxIOError`
   （定义在 Rust 扩展里，Python 侧 `easy_tdx.exceptions` 再导出）
@@ -105,9 +110,8 @@ Implemented:
     `save_best_ex_host` / `save_best_mac_ex_host` 与全部模型类
   - `TdxClient.connect()`
 
-未移植：异步客户端（`Async*`）、`UnifiedTdxClient`，以及原实现的
-`offline` / `factor` / `screen` / `chanlun` / `backtest` / `portfolio` /
-`realtime` / `cli` / `web` 子系统。
+未移植：原实现的 `offline` / `factor` / `screen` / `chanlun` / `backtest` /
+`portfolio` / `realtime` / `cli` / `web` 子系统。
 
 All protocol fields produced by Rust match the Python reference on the recorded
 fixtures; Python-only extension fields (`industry_tdx`, `industry_sw`) are
@@ -116,7 +120,7 @@ returned as empty strings for DataFrame compatibility.
 ### Examples
 
 `examples/` holds one runnable script per public interface, grouped by domain
-(`01_connection`, `02_market_info`, `03_kline`, ... `14_indicator`).
+(`01_connection`, `02_market_info`, `03_kline`, ... `15_async`).
 See `examples/README.md` for the full index.
 
 ```bash
@@ -241,11 +245,13 @@ asyncio.run(main())
 
 * 所有 `get_*` 方法都是协程；`connect()` / `close()` 也是协程，支持 `async with`；
 * `from_best_host()` / `ping_all()` 仍是**同步**方法（节点测速本身就是阻塞调用）；
-* 同一个客户端的并发调用在连接内串行执行（内部用 `asyncio.Lock`）。
+* 同一个客户端的并发调用在连接内串行执行（由 Rust 层的连接锁保证）。
 
-> 实现方式上有一处差异：参考实现是真正的 asyncio 流式传输，本移植版的 Rust 内核
-> 只有同步传输层，异步客户端是用 `asyncio.to_thread` 把同步内核包起来
-> （接口与语义一致，底层是线程池而不是 asyncio 流）。
+> 实现方式：Rust 内核提供基于 **tokio 的真异步传输层**（`crates/easy_tdx_core/src/transport/async_conn.rs`
+> / `async_ex.rs`），PyO3 侧用 `experimental-async` 把 `async fn` 暴露成 Python 协程。
+> `await` 期间 socket IO 由 tokio 的反应器驱动，**不占用线程、不使用线程池**，
+> 多个连接可以挂在同一个事件循环上。协议行为（请求字节、握手流程、超时语义、
+> 断线重连与故障转移）与同步内核完全一致。
 
 ### 扩展行情（ex 协议）与 MAC 协议
 
@@ -476,7 +482,7 @@ is a deliberate deviation (see the table below).
 | mac 报价列表分页 | 末页仍请求 80 条（超出 `count`） | 每页按剩余条数裁剪，精确返回 `count` 行 | 参考实现两处行为本身不一致（板块成员是循环内裁剪），本项目取“精确”的一版 |
 | 重连失败时的错误 | 只报最后一个错误 | 同时报出首个原因与最后一次失败 | 首个错误才是真实原因，否则“读超时”会被重连的“连接超时”盖掉 |
 | ex 字段选择字符串 | 不支持（字符串会被按字符逐个迭代） | 支持预设名（`"COMMON"` / `"DEBUG"`）与单字段名（`"OPEN"`） | 与 mac 层的字段解析规则统一；`"DEBUG"` 会请求全部字段（位图 20 字节 0xFF） |
-| 异步客户端的实现方式 | 真异步（asyncio 流） | `asyncio.to_thread` 包同步内核 | 本项目的 Rust 内核只有同步传输层；接口与语义与参考实现一致，底层是线程池而不是 asyncio 流 |
+| 异步客户端的实现方式 | 真异步（asyncio 流） | 真异步（tokio 传输层 + PyO3 `experimental-async`） | 接口与语义与参考实现一致；底层是 Rust 的 tokio 非阻塞 IO，不占用线程 |
 
 ### Python usage
 

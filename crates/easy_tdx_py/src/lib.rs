@@ -27,6 +27,10 @@ use pyo3::prelude::*;
 use pyo3::sync::GILOnceCell;
 use pyo3::types::{PyDict, PyType};
 
+mod async_common;
+mod async_ex;
+mod async_mac;
+mod async_tdx;
 mod ex;
 mod mac;
 
@@ -56,7 +60,7 @@ create_exception!(
 ///
 /// 参考实现里配置写入失败会直接抛 `OSError`，这里保留了 `OSError`
 /// 的兼容性，同时又是 `TdxError` 的子类，以便 `except TdxError` 也能捕获。
-fn io_error_class(py: Python<'_>) -> PyResult<Bound<'_, PyType>> {
+pub(crate) fn io_error_class(py: Python<'_>) -> PyResult<Bound<'_, PyType>> {
     static CLASS: GILOnceCell<Py<PyType>> = GILOnceCell::new();
     let class = CLASS.get_or_try_init(py, || {
         let builtins = py.import("builtins")?;
@@ -91,7 +95,7 @@ pub(crate) fn py_err(e: CoreError) -> PyErr {
     }
 }
 
-fn parse_market(value: u8) -> PyResult<Market> {
+pub(crate) fn parse_market(value: u8) -> PyResult<Market> {
     Market::from_u8(value).ok_or_else(|| PyValueError::new_err(format!("invalid market: {value}")))
 }
 
@@ -108,12 +112,15 @@ pub(crate) fn parse_ymd_date(ymd: u32) -> PyResult<MacDate> {
     })
 }
 
-fn parse_category(value: u8) -> PyResult<KlineCategory> {
+pub(crate) fn parse_category(value: u8) -> PyResult<KlineCategory> {
     KlineCategory::from_u8(value)
         .ok_or_else(|| PyValueError::new_err(format!("invalid kline category: {value}")))
 }
 
-fn quote_to_dict<'py>(py: Python<'py>, q: SecurityQuote) -> PyResult<Bound<'py, PyDict>> {
+pub(crate) fn quote_to_dict<'py>(
+    py: Python<'py>,
+    q: SecurityQuote,
+) -> PyResult<Bound<'py, PyDict>> {
     let d = PyDict::new(py);
     d.set_item("market", q.market as u8)?;
     d.set_item("code", q.code)?;
@@ -165,7 +172,7 @@ fn quote_to_dict<'py>(py: Python<'py>, q: SecurityQuote) -> PyResult<Bound<'py, 
     Ok(d)
 }
 
-fn bar_to_dict<'py>(py: Python<'py>, b: SecurityBar) -> PyResult<Bound<'py, PyDict>> {
+pub(crate) fn bar_to_dict<'py>(py: Python<'py>, b: SecurityBar) -> PyResult<Bound<'py, PyDict>> {
     let d = PyDict::new(py);
     d.set_item("open", b.open)?;
     d.set_item("close", b.close)?;
@@ -182,7 +189,10 @@ fn bar_to_dict<'py>(py: Python<'py>, b: SecurityBar) -> PyResult<Bound<'py, PyDi
     Ok(d)
 }
 
-fn security_to_dict<'py>(py: Python<'py>, s: SecurityInfo) -> PyResult<Bound<'py, PyDict>> {
+pub(crate) fn security_to_dict<'py>(
+    py: Python<'py>,
+    s: SecurityInfo,
+) -> PyResult<Bound<'py, PyDict>> {
     let d = PyDict::new(py);
     d.set_item("market", s.market as u8)?;
     d.set_item("code", s.code)?;
@@ -196,7 +206,10 @@ fn security_to_dict<'py>(py: Python<'py>, s: SecurityInfo) -> PyResult<Bound<'py
     Ok(d)
 }
 
-fn minute_bar_to_dict<'py>(py: Python<'py>, b: MinuteBar) -> PyResult<Bound<'py, PyDict>> {
+pub(crate) fn minute_bar_to_dict<'py>(
+    py: Python<'py>,
+    b: MinuteBar,
+) -> PyResult<Bound<'py, PyDict>> {
     let d = PyDict::new(py);
     d.set_item("price", b.price)?;
     d.set_item("vol", b.vol)?;
@@ -204,7 +217,10 @@ fn minute_bar_to_dict<'py>(py: Python<'py>, b: MinuteBar) -> PyResult<Bound<'py,
     Ok(d)
 }
 
-fn finance_to_dict<'py>(py: Python<'py>, f: FinanceInfo) -> PyResult<Bound<'py, PyDict>> {
+pub(crate) fn finance_to_dict<'py>(
+    py: Python<'py>,
+    f: FinanceInfo,
+) -> PyResult<Bound<'py, PyDict>> {
     let d = PyDict::new(py);
     d.set_item("market", f.market as u8)?;
     d.set_item("code", f.code)?;
@@ -246,7 +262,10 @@ fn finance_to_dict<'py>(py: Python<'py>, f: FinanceInfo) -> PyResult<Bound<'py, 
     Ok(d)
 }
 
-fn fund_flow_to_dict<'py>(py: Python<'py>, f: HistoricalFundFlow) -> PyResult<Bound<'py, PyDict>> {
+pub(crate) fn fund_flow_to_dict<'py>(
+    py: Python<'py>,
+    f: HistoricalFundFlow,
+) -> PyResult<Bound<'py, PyDict>> {
     let d = PyDict::new(py);
     d.set_item("year", f.year)?;
     d.set_item("month", f.month)?;
@@ -263,7 +282,7 @@ fn fund_flow_to_dict<'py>(py: Python<'py>, f: HistoricalFundFlow) -> PyResult<Bo
     Ok(d)
 }
 
-fn xdxr_to_dict<'py>(py: Python<'py>, r: XdxrRecord) -> PyResult<Bound<'py, PyDict>> {
+pub(crate) fn xdxr_to_dict<'py>(py: Python<'py>, r: XdxrRecord) -> PyResult<Bound<'py, PyDict>> {
     let d = PyDict::new(py);
     d.set_item("market", r.market as u8)?;
     d.set_item("code", r.code)?;
@@ -286,7 +305,10 @@ fn xdxr_to_dict<'py>(py: Python<'py>, r: XdxrRecord) -> PyResult<Bound<'py, PyDi
     Ok(d)
 }
 
-fn transaction_to_dict<'py>(py: Python<'py>, t: TransactionRecord) -> PyResult<Bound<'py, PyDict>> {
+pub(crate) fn transaction_to_dict<'py>(
+    py: Python<'py>,
+    t: TransactionRecord,
+) -> PyResult<Bound<'py, PyDict>> {
     let d = PyDict::new(py);
     d.set_item("hour", t.hour)?;
     d.set_item("minute", t.minute)?;
@@ -297,7 +319,7 @@ fn transaction_to_dict<'py>(py: Python<'py>, t: TransactionRecord) -> PyResult<B
     Ok(d)
 }
 
-fn company_category_to_dict<'py>(
+pub(crate) fn company_category_to_dict<'py>(
     py: Python<'py>,
     c: CompanyInfoCategory,
 ) -> PyResult<Bound<'py, PyDict>> {
@@ -652,14 +674,17 @@ impl PyTdxClient {
 }
 
 #[pyfunction]
-fn parse_security_quotes<'py>(py: Python<'py>, body: &[u8]) -> PyResult<Vec<Bound<'py, PyDict>>> {
+pub(crate) fn parse_security_quotes<'py>(
+    py: Python<'py>,
+    body: &[u8],
+) -> PyResult<Vec<Bound<'py, PyDict>>> {
     let cmd = GetSecurityQuotesCmd::new(vec![(Market::Sh, String::new())]).map_err(py_err)?;
     let quotes = cmd.parse_response(body).map_err(py_err)?;
     quotes.into_iter().map(|q| quote_to_dict(py, q)).collect()
 }
 
 #[pyfunction]
-fn parse_security_bars<'py>(
+pub(crate) fn parse_security_bars<'py>(
     py: Python<'py>,
     body: &[u8],
     category: u8,
@@ -670,7 +695,7 @@ fn parse_security_bars<'py>(
 }
 
 #[pyfunction]
-fn parse_index_bars<'py>(
+pub(crate) fn parse_index_bars<'py>(
     py: Python<'py>,
     body: &[u8],
     category: u8,
@@ -681,14 +706,20 @@ fn parse_index_bars<'py>(
 }
 
 #[pyfunction]
-fn parse_xdxr_info<'py>(py: Python<'py>, body: &[u8]) -> PyResult<Vec<Bound<'py, PyDict>>> {
+pub(crate) fn parse_xdxr_info<'py>(
+    py: Python<'py>,
+    body: &[u8],
+) -> PyResult<Vec<Bound<'py, PyDict>>> {
     let cmd = GetXdxrInfoCmd::new(Market::Sh, String::new());
     let records = cmd.parse_response(body).map_err(py_err)?;
     records.into_iter().map(|r| xdxr_to_dict(py, r)).collect()
 }
 
 #[pyfunction]
-fn parse_transaction_data<'py>(py: Python<'py>, body: &[u8]) -> PyResult<Vec<Bound<'py, PyDict>>> {
+pub(crate) fn parse_transaction_data<'py>(
+    py: Python<'py>,
+    body: &[u8],
+) -> PyResult<Vec<Bound<'py, PyDict>>> {
     let cmd = GetTransactionDataCmd::new(Market::Sh, String::new(), 0, 0);
     let records = cmd.parse_response(body).map_err(py_err)?;
     records
@@ -698,7 +729,7 @@ fn parse_transaction_data<'py>(py: Python<'py>, body: &[u8]) -> PyResult<Vec<Bou
 }
 
 #[pyfunction]
-fn parse_history_transaction_data<'py>(
+pub(crate) fn parse_history_transaction_data<'py>(
     py: Python<'py>,
     body: &[u8],
 ) -> PyResult<Vec<Bound<'py, PyDict>>> {
@@ -711,7 +742,7 @@ fn parse_history_transaction_data<'py>(
 }
 
 #[pyfunction]
-fn parse_company_info_category<'py>(
+pub(crate) fn parse_company_info_category<'py>(
     py: Python<'py>,
     body: &[u8],
 ) -> PyResult<Vec<Bound<'py, PyDict>>> {
@@ -724,13 +755,16 @@ fn parse_company_info_category<'py>(
 }
 
 #[pyfunction]
-fn parse_company_info_content(body: &[u8]) -> PyResult<String> {
+pub(crate) fn parse_company_info_content(body: &[u8]) -> PyResult<String> {
     let cmd = GetCompanyInfoContentCmd::new(Market::Sh, String::new(), String::new(), 0, 0);
     cmd.parse_response(body).map_err(py_err)
 }
 
 #[pyfunction]
-fn parse_minute_time<'py>(py: Python<'py>, body: &[u8]) -> PyResult<Vec<Bound<'py, PyDict>>> {
+pub(crate) fn parse_minute_time<'py>(
+    py: Python<'py>,
+    body: &[u8],
+) -> PyResult<Vec<Bound<'py, PyDict>>> {
     let cmd = GetMinuteTimeDataCmd::new(Market::Sh, String::new());
     let bars = cmd.parse_response(body).map_err(py_err)?;
     bars.into_iter()
@@ -739,7 +773,10 @@ fn parse_minute_time<'py>(py: Python<'py>, body: &[u8]) -> PyResult<Vec<Bound<'p
 }
 
 #[pyfunction]
-fn parse_history_fund_flow<'py>(py: Python<'py>, body: &[u8]) -> PyResult<Vec<Bound<'py, PyDict>>> {
+pub(crate) fn parse_history_fund_flow<'py>(
+    py: Python<'py>,
+    body: &[u8],
+) -> PyResult<Vec<Bound<'py, PyDict>>> {
     let cmd = GetHistoryFundFlowCmd::new(Market::Sh, String::new(), 0, 0);
     let flows = cmd.parse_response(body).map_err(py_err)?;
     flows
@@ -749,33 +786,33 @@ fn parse_history_fund_flow<'py>(py: Python<'py>, body: &[u8]) -> PyResult<Vec<Bo
 }
 
 #[pyfunction]
-fn parse_block_info_meta(body: &[u8]) -> PyResult<(u32, String)> {
+pub(crate) fn parse_block_info_meta(body: &[u8]) -> PyResult<(u32, String)> {
     let cmd = GetBlockInfoMetaCmd::new(String::new());
     let meta = cmd.parse_response(body).map_err(py_err)?;
     Ok((meta.size, meta.hash))
 }
 
 #[pyfunction]
-fn parse_block_info(body: &[u8]) -> PyResult<Vec<u8>> {
+pub(crate) fn parse_block_info(body: &[u8]) -> PyResult<Vec<u8>> {
     let cmd = GetBlockInfoCmd::new(String::new(), 0, 0);
     cmd.parse_response(body).map_err(py_err)
 }
 
 #[pyfunction]
-fn parse_report_file(body: &[u8]) -> PyResult<Vec<u8>> {
+pub(crate) fn parse_report_file(body: &[u8]) -> PyResult<Vec<u8>> {
     let cmd = GetReportFileCmd::new(String::new(), 0, 0);
     cmd.parse_response(body).map_err(py_err)
 }
 
 #[pyfunction]
-fn parse_security_count(body: &[u8]) -> PyResult<u16> {
+pub(crate) fn parse_security_count(body: &[u8]) -> PyResult<u16> {
     GetSecurityCountCmd::new(Market::Sh)
         .parse_response(body)
         .map_err(py_err)
 }
 
 #[pyfunction]
-fn parse_security_list<'py>(
+pub(crate) fn parse_security_list<'py>(
     py: Python<'py>,
     body: &[u8],
     market: u8,
@@ -789,7 +826,7 @@ fn parse_security_list<'py>(
 }
 
 #[pyfunction]
-fn parse_history_minute_time<'py>(
+pub(crate) fn parse_history_minute_time<'py>(
     py: Python<'py>,
     body: &[u8],
 ) -> PyResult<Vec<Bound<'py, PyDict>>> {
@@ -801,7 +838,10 @@ fn parse_history_minute_time<'py>(
 }
 
 #[pyfunction]
-fn parse_finance_info<'py>(py: Python<'py>, body: &[u8]) -> PyResult<Bound<'py, PyDict>> {
+pub(crate) fn parse_finance_info<'py>(
+    py: Python<'py>,
+    body: &[u8],
+) -> PyResult<Bound<'py, PyDict>> {
     let cmd = GetFinanceInfoCmd::new(Market::Sh, String::new());
     let info = cmd.parse_response(body).map_err(py_err)?;
     finance_to_dict(py, info)
@@ -811,7 +851,7 @@ fn parse_finance_info<'py>(py: Python<'py>, body: &[u8]) -> PyResult<Bound<'py, 
 ///
 /// 默认只发送 cmd1 + cmd2；`EASY_TDX_SETUP_CMD3=1` 时追加 cmd3。
 #[pyfunction]
-fn setup_commands() -> Vec<Vec<u8>> {
+pub(crate) fn setup_commands() -> Vec<Vec<u8>> {
     let mut cmds: Vec<Vec<u8>> = SETUP_COMMANDS.iter().map(|c| c.to_vec()).collect();
     if easy_tdx_core::config::use_setup_cmd3() {
         cmds.push(SETUP_CMD3.to_vec());
@@ -821,86 +861,86 @@ fn setup_commands() -> Vec<Vec<u8>> {
 
 /// 保存最佳主机到配置文件（`~/.easy_tdx/config.json`）。
 #[pyfunction]
-fn save_best_host(host: String) -> PyResult<()> {
+pub(crate) fn save_best_host(host: String) -> PyResult<()> {
     easy_tdx_core::config::save_best_host(&host).map_err(|e| py_err(CoreError::Io(e)))
 }
 
 /// 当前最佳主机（环境变量 > 配置文件 > 内嵌默认值）。
 #[pyfunction]
-fn get_best_host() -> String {
+pub(crate) fn get_best_host() -> String {
     easy_tdx_core::config::get_best_host()
 }
 
 /// 候选行情节点列表。
 #[pyfunction]
-fn get_known_hosts() -> Vec<String> {
+pub(crate) fn get_known_hosts() -> Vec<String> {
     easy_tdx_core::config::get_known_hosts()
 }
 
 /// 计算节点列表（财报等）。
 #[pyfunction]
-fn get_calc_hosts() -> Vec<String> {
+pub(crate) fn get_calc_hosts() -> Vec<String> {
     easy_tdx_core::config::get_calc_hosts()
 }
 
 /// 默认端口。
 #[pyfunction]
-fn get_port() -> u16 {
+pub(crate) fn get_port() -> u16 {
     easy_tdx_core::config::get_port()
 }
 
 /// 默认超时秒数。
 #[pyfunction]
-fn get_timeout() -> f64 {
+pub(crate) fn get_timeout() -> f64 {
     easy_tdx_core::config::get_timeout()
 }
 
 /// 扩展行情候选节点列表（端口 7727）。
 #[pyfunction]
-fn get_ex_hosts() -> Vec<String> {
+pub(crate) fn get_ex_hosts() -> Vec<String> {
     easy_tdx_core::config::get_ex_hosts()
 }
 
 /// MAC EX 候选节点列表（端口 7727）。
 #[pyfunction]
-fn get_mac_ex_hosts() -> Vec<String> {
+pub(crate) fn get_mac_ex_hosts() -> Vec<String> {
     easy_tdx_core::config::get_mac_ex_hosts()
 }
 
 /// MAC 协议候选节点列表（端口 7709）。
 #[pyfunction]
-fn get_mac_hosts() -> Vec<String> {
+pub(crate) fn get_mac_hosts() -> Vec<String> {
     easy_tdx_core::config::get_mac_hosts()
 }
 
 /// 当前最佳扩展行情节点。
 #[pyfunction]
-fn get_best_ex_host() -> String {
+pub(crate) fn get_best_ex_host() -> String {
     easy_tdx_core::config::get_best_ex_host()
 }
 
 /// 当前最佳 MAC EX 节点。
 #[pyfunction]
-fn get_best_mac_ex_host() -> String {
+pub(crate) fn get_best_mac_ex_host() -> String {
     easy_tdx_core::config::get_best_mac_ex_host()
 }
 
 /// 保存最佳扩展行情节点。
 #[pyfunction]
-fn save_best_ex_host(host: String) -> PyResult<()> {
+pub(crate) fn save_best_ex_host(host: String) -> PyResult<()> {
     easy_tdx_core::config::save_best_ex_host(&host).map_err(|e| py_err(CoreError::Io(e)))
 }
 
 /// 保存最佳 MAC EX 节点。
 #[pyfunction]
-fn save_best_mac_ex_host(host: String) -> PyResult<()> {
+pub(crate) fn save_best_mac_ex_host(host: String) -> PyResult<()> {
     easy_tdx_core::config::save_best_mac_ex_host(&host).map_err(|e| py_err(CoreError::Io(e)))
 }
 
 /// 并发测速候选节点，按延迟升序返回 `(host, latency)`。
 #[pyfunction]
 #[pyo3(signature = (hosts=None, port=None, timeout=None))]
-fn ping_all(
+pub(crate) fn ping_all(
     py: Python<'_>,
     hosts: Option<Vec<String>>,
     port: Option<u16>,
@@ -917,7 +957,7 @@ fn ping_all(
 ///
 /// 名称与 Python 参考实现的 `PresetField` 一致（大小写不敏感）。
 #[pyfunction]
-fn mac_preset_bits(name: &str) -> PyResult<Vec<u16>> {
+pub(crate) fn mac_preset_bits(name: &str) -> PyResult<Vec<u16>> {
     use easy_tdx_core::codec::bitmap::PresetField;
     let preset = match name.trim().to_ascii_uppercase().as_str() {
         "NONE" => PresetField::None,
@@ -939,7 +979,7 @@ fn mac_preset_bits(name: &str) -> PyResult<Vec<u16>> {
 }
 
 #[pymodule]
-fn _core(m: &Bound<'_, PyModule>) -> PyResult<()> {
+pub(crate) fn _core(m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add("TdxError", m.py().get_type::<TdxError>())?;
     m.add(
         "TdxConnectionError",
@@ -989,5 +1029,8 @@ fn _core(m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add_function(wrap_pyfunction!(mac_preset_bits, m)?)?;
     ex::register(m)?;
     mac::register(m)?;
+    async_tdx::register(m)?;
+    async_ex::register(m)?;
+    async_mac::register(m)?;
     Ok(())
 }

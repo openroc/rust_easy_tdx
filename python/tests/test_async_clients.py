@@ -125,6 +125,21 @@ class TestAsyncApiSurface(unittest.TestCase):
                 self.assertTrue(callable(cls.download_file))
                 self.assertTrue(callable(cls.get_goods_list))
 
+    def test_async_clients_use_rust_async_backend(self):
+        """异步客户端必须直接使用 Rust 的 tokio 异步客户端（而不是线程池包装）。"""
+        from easy_tdx import _core
+
+        pairs = (
+            (AsyncTdxClient, _core.PyAsyncTdxClient),
+            (AsyncMacClient, _core.PyAsyncMacClient),
+            (AsyncExTdxClient, _core.PyAsyncExTdxClient),
+            (AsyncMacExClient, _core.PyAsyncExTdxClient),
+        )
+        for async_cls, core_cls in pairs:
+            with self.subTest(client=async_cls.__name__):
+                client = async_cls(host="127.0.0.1", port=1, timeout=0.5)
+                self.assertIsInstance(client._inner, core_cls)
+
 
 class TestAsyncClientAgainstMockServer(unittest.TestCase):
     """异步客户端的实盘链路（本地 mock 服务器）。"""

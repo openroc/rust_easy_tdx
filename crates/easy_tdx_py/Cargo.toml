@@ -10,4 +10,5 @@ crate-type = ["cdylib"]
 
 [dependencies]
 easy_tdx_core = { path = "../easy_tdx_core" }
-pyo3 = { version = "0.24", features = ["extension-module"] }
+pyo3 = { version = "0.24", features = ["extension-module", "experimental-async"] }
+tokio = { version = "1", features = ["rt-multi-thread", "net", "sync", "time"] }
