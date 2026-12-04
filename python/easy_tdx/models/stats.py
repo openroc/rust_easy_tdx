@@ -6,6 +6,8 @@
 from dataclasses import dataclass
 from typing import Any
 
+from ._row import normalize_row
+
 __all__ = ["FundFlow", "HistoricalFundFlow", "MarketStat"]
 
 
@@ -89,5 +91,10 @@ class HistoricalFundFlow:
 
     @classmethod
     def from_dict(cls, row: dict[str, Any]) -> "HistoricalFundFlow":
-        """由 `history_fund_flow_from_bytes()` 的字典构造。"""
+        """由 `history_fund_flow_from_bytes()` 的字典构造。
+
+        也接受本库历史资金流 DataFrame 的一行（只有 ``date`` 列），
+        此时自动把 ``date`` 拆成 ``year``/``month``/``day``。
+        """
+        row = normalize_row(row)
         return cls(**{k: row[k] for k in cls.__dataclass_fields__ if k in row})

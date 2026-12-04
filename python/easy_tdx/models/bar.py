@@ -6,6 +6,8 @@
 from dataclasses import dataclass, field
 from typing import Any
 
+from ._row import normalize_row
+
 __all__ = ["SecurityBar"]
 
 
@@ -35,7 +37,13 @@ class SecurityBar:
 
     @classmethod
     def from_dict(cls, row: dict[str, Any]) -> "SecurityBar":
-        """由 `bars_from_bytes()` / `index_bars_from_bytes()` 的字典构造。"""
+        """由 `bars_from_bytes()` / `index_bars_from_bytes()` 的字典构造。
+
+        也接受本库 K 线 DataFrame 的一行：日线及以上只有 ``date`` 列，
+        分钟线只有 ``datetime`` 列，此时自动拆出年月日时分；日线的
+        时分缺省为收盘时间 15:00（与参考实现一致）。
+        """
+        row = normalize_row(row)
         return cls(
             open=row["open"],
             close=row["close"],
@@ -46,6 +54,6 @@ class SecurityBar:
             year=row["year"],
             month=row["month"],
             day=row["day"],
-            hour=row["hour"],
-            minute=row["minute"],
+            hour=row.get("hour", 15),
+            minute=row.get("minute", 0),
         )

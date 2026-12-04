@@ -78,6 +78,23 @@ class SinaClient:
     def __init__(self, *, timeout: float = 15.0) -> None:
         self.timeout = timeout
 
+    # ------------------------------------------------------------------
+    # 上下文管理器
+    # ------------------------------------------------------------------
+
+    def __enter__(self) -> "SinaClient":
+        """支持 ``with SinaClient() as client:``（无状态客户端，无需清理）。"""
+        return self
+
+    def __exit__(
+        self,
+        exc_type: type[BaseException] | None,
+        exc_val: BaseException | None,
+        exc_tb: object | None,
+    ) -> None:
+        """退出上下文（无状态客户端，无需清理，异常照常向外抛）。"""
+        return None
+
     def _build_paper_code(self, code: str) -> str:
         """6 位代码 → 新浪 paperCode（sh/sz 前缀）。"""
         prefix = "sh" if code.startswith("6") else "sz"

@@ -87,6 +87,23 @@ class CninfoClient:
         self.timeout = timeout
 
     # ------------------------------------------------------------------
+    # 上下文管理器
+    # ------------------------------------------------------------------
+
+    def __enter__(self) -> "CninfoClient":
+        """支持 ``with CninfoClient() as client:``（无状态客户端，无需清理）。"""
+        return self
+
+    def __exit__(
+        self,
+        exc_type: type[BaseException] | None,
+        exc_val: BaseException | None,
+        exc_tb: object | None,
+    ) -> None:
+        """退出上下文（无状态客户端，无需清理，异常照常向外抛）。"""
+        return None
+
+    # ------------------------------------------------------------------
     # orgId 解析（#19 修复逻辑：动态表 + 三段硬编码 fallback）
     # ------------------------------------------------------------------
 

@@ -23,10 +23,12 @@ def main() -> None:
             if quote is None:
                 print(f"{code}: 无行情")
                 continue
-            print(
-                f"{code}: 现价 {quote.price} 昨收 {quote.pre_close} "
-                f"涨跌幅 {(quote.price / quote.pre_close - 1) * 100:.2f}%"
-            )
+            if quote.pre_close:
+                change = f"{(quote.price / quote.pre_close - 1) * 100:.2f}%"
+            else:
+                # 昨收为 0（新股 / 停牌）时无法计算涨跌幅
+                change = "n/a"
+            print(f"{code}: 现价 {quote.price} 昨收 {quote.pre_close} 涨跌幅 {change}")
 
 
 if __name__ == "__main__":
