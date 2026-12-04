@@ -1,0 +1,893 @@
+{
+ "indicators": {
+  "AROON": {
+   "AROON_DOWN": 24.0,
+   "AROON_OSC": -4.0,
+   "AROON_UP": 20.0,
+   "amount": 19214.0,
+   "close": 15.82,
+   "high": 16.0,
+   "low": 15.7,
+   "open": 15.85,
+   "vol": 1039.0
+  },
+  "ASI": {
+   "ASI": 33.717828,
+   "ASI_MA": 35.958824,
+   "amount": 19214.0,
+   "close": 15.82,
+   "high": 16.0,
+   "low": 15.7,
+   "open": 15.85,
+   "vol": 1039.0
+  },
+  "ATR": {
+   "ATR": 0.7655,
+   "amount": 19214.0,
+   "close": 15.82,
+   "high": 16.0,
+   "low": 15.7,
+   "open": 15.85,
+   "vol": 1039.0
+  },
+  "BBI": {
+   "BBI": 14.529333,
+   "amount": 19214.0,
+   "close": 15.82,
+   "high": 16.0,
+   "low": 15.7,
+   "open": 15.85,
+   "vol": 1039.0
+  },
+  "BIAS": {
+   "BIAS1": 4.434,
+   "BIAS2": 10.591,
+   "BIAS3": 17.106,
+   "amount": 19214.0,
+   "close": 15.82,
+   "high": 16.0,
+   "low": 15.7,
+   "open": 15.85,
+   "vol": 1039.0
+  },
+  "BIAS_SIGNAL": {
+   "BS_LMA": 3.612,
+   "BS_SMA": 10.723,
+   "BS_X": 16.281,
+   "amount": 19214.0,
+   "close": 15.82,
+   "high": 16.0,
+   "low": 15.7,
+   "open": 15.85,
+   "vol": 1039.0
+  },
+  "BOLL": {
+   "BOLL_LOWER": 9.631,
+   "BOLL_MID": 13.094,
+   "BOLL_UPPER": 16.557,
+   "amount": 19214.0,
+   "close": 15.82,
+   "high": 16.0,
+   "low": 15.7,
+   "open": 15.85,
+   "vol": 1039.0
+  },
+  "BRAR": {
+   "AR": 100.0,
+   "BR": 155.539773,
+   "amount": 19214.0,
+   "close": 15.82,
+   "high": 16.0,
+   "low": 15.7,
+   "open": 15.85,
+   "vol": 1039.0
+  },
+  "CCI": {
+   "CCI": 120.543433,
+   "amount": 19214.0,
+   "close": 15.82,
+   "high": 16.0,
+   "low": 15.7,
+   "open": 15.85,
+   "vol": 1039.0
+  },
+  "CR": {
+   "CR": 126.557864,
+   "amount": 19214.0,
+   "close": 15.82,
+   "high": 16.0,
+   "low": 15.7,
+   "open": 15.85,
+   "vol": 1039.0
+  },
+  "DFMA": {
+   "DFMA_DIF": 1.1808,
+   "DFMA_DMA": 0.12174,
+   "amount": 19214.0,
+   "close": 15.82,
+   "high": 16.0,
+   "low": 15.7,
+   "open": 15.85,
+   "vol": 1039.0
+  },
+  "DMI": {
+   "DMI_ADX": 100.0,
+   "DMI_ADXR": 58.778815,
+   "DMI_MDI": 0.0,
+   "DMI_PDI": 62.218891,
+   "amount": 19214.0,
+   "close": 15.82,
+   "high": 16.0,
+   "low": 15.7,
+   "open": 15.85,
+   "vol": 1039.0
+  },
+  "DPO": {
+   "DPO": 2.704,
+   "DPO_MA": 2.037167,
+   "amount": 19214.0,
+   "close": 15.82,
+   "high": 16.0,
+   "low": 15.7,
+   "open": 15.85,
+   "vol": 1039.0
+  },
+  "EMV": {
+   "EMV": 2.153111,
+   "EMV_MA": 0.876561,
+   "amount": 19214.0,
+   "close": 15.82,
+   "high": 16.0,
+   "low": 15.7,
+   "open": 15.85,
+   "vol": 1039.0
+  },
+  "EXPMA": {
+   "EXPMA_12": 14.50144,
+   "EXPMA_50": 13.497052,
+   "amount": 19214.0,
+   "close": 15.82,
+   "high": 16.0,
+   "low": 15.7,
+   "open": 15.85,
+   "vol": 1039.0
+  },
+  "FK": {
+   "FK": 1.0,
+   "amount": 19214.0,
+   "close": 15.82,
+   "high": 16.0,
+   "low": 15.7,
+   "open": 15.85,
+   "vol": 1039.0
+  },
+  "KDJ": {
+   "KDJ_D": 92.401262,
+   "KDJ_J": 97.4423,
+   "KDJ_K": 94.081608,
+   "amount": 19214.0,
+   "close": 15.82,
+   "high": 16.0,
+   "low": 15.7,
+   "open": 15.85,
+   "vol": 1039.0
+  },
+  "KTN": {
+   "KTN_LOWER": 13.120315,
+   "KTN_MID": 14.022315,
+   "KTN_UPPER": 14.924315,
+   "amount": 19214.0,
+   "close": 15.82,
+   "high": 16.0,
+   "low": 15.7,
+   "open": 15.85,
+   "vol": 1039.0
+  },
+  "MACD": {
+   "MACD_DEA": 0.338,
+   "MACD_DIF": 0.667,
+   "MACD_HIST": 0.657,
+   "amount": 19214.0,
+   "close": 15.82,
+   "high": 16.0,
+   "low": 15.7,
+   "open": 15.85,
+   "vol": 1039.0
+  },
+  "MASS": {
+   "MASS": 25.0,
+   "MASS_MA": 25.0,
+   "amount": 19214.0,
+   "close": 15.82,
+   "high": 16.0,
+   "low": 15.7,
+   "open": 15.85,
+   "vol": 1039.0
+  },
+  "MFI": {
+   "MFI": 100.0,
+   "amount": 19214.0,
+   "close": 15.82,
+   "high": 16.0,
+   "low": 15.7,
+   "open": 15.85,
+   "vol": 1039.0
+  },
+  "MTM": {
+   "MTM": 3.42,
+   "MTM_MA": 3.58,
+   "amount": 19214.0,
+   "close": 15.82,
+   "high": 16.0,
+   "low": 15.7,
+   "open": 15.85,
+   "vol": 1039.0
+  },
+  "OBV": {
+   "OBV": 33.3842,
+   "amount": 19214.0,
+   "close": 15.82,
+   "high": 16.0,
+   "low": 15.7,
+   "open": 15.85,
+   "vol": 1039.0
+  },
+  "PSY": {
+   "PSY": 100.0,
+   "PSY_MA": 100.0,
+   "amount": 19214.0,
+   "close": 15.82,
+   "high": 16.0,
+   "low": 15.7,
+   "open": 15.85,
+   "vol": 1039.0
+  },
+  "ROC": {
+   "ROC": 27.580645,
+   "ROC_MA": 31.021168,
+   "amount": 19214.0,
+   "close": 15.82,
+   "high": 16.0,
+   "low": 15.7,
+   "open": 15.85,
+   "vol": 1039.0
+  },
+  "RSI": {
+   "RSI": 60.41,
+   "amount": 19214.0,
+   "close": 15.82,
+   "high": 16.0,
+   "low": 15.7,
+   "open": 15.85,
+   "vol": 1039.0
+  },
+  "SAR": {
+   "SAR": 10.98312,
+   "amount": 19214.0,
+   "close": 15.82,
+   "high": 16.0,
+   "low": 15.7,
+   "open": 15.85,
+   "vol": 1039.0
+  },
+  "TAQ": {
+   "TAQ_DOWN": 9.95,
+   "TAQ_MID": 12.975,
+   "TAQ_UP": 16.0,
+   "amount": 19214.0,
+   "close": 15.82,
+   "high": 16.0,
+   "low": 15.7,
+   "open": 15.85,
+   "vol": 1039.0
+  },
+  "TRIX": {
+   "TRIX": 0.597971,
+   "TRIX_MA": 0.000693,
+   "amount": 19214.0,
+   "close": 15.82,
+   "high": 16.0,
+   "low": 15.7,
+   "open": 15.85,
+   "vol": 1039.0
+  },
+  "VR": {
+   "VR": 2521.445405,
+   "amount": 19214.0,
+   "close": 15.82,
+   "high": 16.0,
+   "low": 15.7,
+   "open": 15.85,
+   "vol": 1039.0
+  },
+  "VWAP": {
+   "VWAP": 13.013871,
+   "amount": 19214.0,
+   "close": 15.82,
+   "high": 16.0,
+   "low": 15.7,
+   "open": 15.85,
+   "vol": 1039.0
+  },
+  "WR": {
+   "WR1": 6.316,
+   "WR2": 9.474,
+   "amount": 19214.0,
+   "close": 15.82,
+   "high": 16.0,
+   "low": 15.7,
+   "open": 15.85,
+   "vol": 1039.0
+  },
+  "XSII": {
+   "XSII_TD1": 15.63558,
+   "XSII_TD2": 15.02242,
+   "XSII_TD3": 15.396224,
+   "XSII_TD4": 13.381765,
+   "amount": 19214.0,
+   "close": 15.82,
+   "high": 16.0,
+   "low": 15.7,
+   "open": 15.85,
+   "vol": 1039.0
+  },
+  "ZHUOYAO": {
+   "ZY_LONG": -0.349,
+   "ZY_MID": 0.381,
+   "ZY_SHORT": -1.31,
+   "ZY_TREND": -0.057,
+   "amount": 19214.0,
+   "close": 15.82,
+   "high": 16.0,
+   "low": 15.7,
+   "open": 15.85,
+   "vol": 1039.0
+  }
+ },
+ "registry": [
+  {
+   "default_params": {
+    "LONG": 26,
+    "M": 9,
+    "SHORT": 12
+   },
+   "description": "MACD 指数平滑异同移动平均线",
+   "inputs": [
+    "close"
+   ],
+   "name": "MACD",
+   "outputs": [
+    "MACD_DIF",
+    "MACD_DEA",
+    "MACD_HIST"
+   ]
+  },
+  {
+   "default_params": {
+    "N": 24
+   },
+   "description": "RSI 相对强弱指标",
+   "inputs": [
+    "close"
+   ],
+   "name": "RSI",
+   "outputs": [
+    "RSI"
+   ]
+  },
+  {
+   "default_params": {
+    "N": 20,
+    "P": 2
+   },
+   "description": "BOLL 布林带",
+   "inputs": [
+    "close"
+   ],
+   "name": "BOLL",
+   "outputs": [
+    "BOLL_UPPER",
+    "BOLL_MID",
+    "BOLL_LOWER"
+   ]
+  },
+  {
+   "default_params": {
+    "L1": 6,
+    "L2": 12,
+    "L3": 24
+   },
+   "description": "BIAS 乖离率",
+   "inputs": [
+    "close"
+   ],
+   "name": "BIAS",
+   "outputs": [
+    "BIAS1",
+    "BIAS2",
+    "BIAS3"
+   ]
+  },
+  {
+   "default_params": {
+    "M": 6,
+    "N": 12
+   },
+   "description": "PSY 心理线",
+   "inputs": [
+    "close"
+   ],
+   "name": "PSY",
+   "outputs": [
+    "PSY",
+    "PSY_MA"
+   ]
+  },
+  {
+   "default_params": {
+    "M1": 12,
+    "M2": 20
+   },
+   "description": "TRIX 三重指数平滑平均线",
+   "inputs": [
+    "close"
+   ],
+   "name": "TRIX",
+   "outputs": [
+    "TRIX",
+    "TRIX_MA"
+   ]
+  },
+  {
+   "default_params": {
+    "M1": 20,
+    "M2": 10,
+    "M3": 6
+   },
+   "description": "DPO 区间震荡线",
+   "inputs": [
+    "close"
+   ],
+   "name": "DPO",
+   "outputs": [
+    "DPO",
+    "DPO_MA"
+   ]
+  },
+  {
+   "default_params": {
+    "M": 6,
+    "N": 12
+   },
+   "description": "MTM 动量指标",
+   "inputs": [
+    "close"
+   ],
+   "name": "MTM",
+   "outputs": [
+    "MTM",
+    "MTM_MA"
+   ]
+  },
+  {
+   "default_params": {
+    "M": 6,
+    "N": 12
+   },
+   "description": "ROC 变动率指标",
+   "inputs": [
+    "close"
+   ],
+   "name": "ROC",
+   "outputs": [
+    "ROC",
+    "ROC_MA"
+   ]
+  },
+  {
+   "default_params": {
+    "N1": 12,
+    "N2": 50
+   },
+   "description": "EXPMA 指数平均数指标",
+   "inputs": [
+    "close"
+   ],
+   "name": "EXPMA",
+   "outputs": [
+    "EXPMA_12",
+    "EXPMA_50"
+   ]
+  },
+  {
+   "default_params": {
+    "M1": 3,
+    "M2": 6,
+    "M3": 12,
+    "M4": 20
+   },
+   "description": "BBI 多空指标",
+   "inputs": [
+    "close"
+   ],
+   "name": "BBI",
+   "outputs": [
+    "BBI"
+   ]
+  },
+  {
+   "default_params": {
+    "M": 10,
+    "N1": 10,
+    "N2": 50
+   },
+   "description": "DFMA 平行线差指标",
+   "inputs": [
+    "close"
+   ],
+   "name": "DFMA",
+   "outputs": [
+    "DFMA_DIF",
+    "DFMA_DMA"
+   ]
+  },
+  {
+   "default_params": {
+    "M1": 3,
+    "M2": 3,
+    "N": 9
+   },
+   "description": "KDJ 随机指标",
+   "inputs": [
+    "close",
+    "high",
+    "low"
+   ],
+   "name": "KDJ",
+   "outputs": [
+    "KDJ_K",
+    "KDJ_D",
+    "KDJ_J"
+   ]
+  },
+  {
+   "default_params": {
+    "M1": 14,
+    "M2": 6
+   },
+   "description": "DMI 动向指标",
+   "inputs": [
+    "close",
+    "high",
+    "low"
+   ],
+   "name": "DMI",
+   "outputs": [
+    "DMI_PDI",
+    "DMI_MDI",
+    "DMI_ADX",
+    "DMI_ADXR"
+   ]
+  },
+  {
+   "default_params": {
+    "N": 20
+   },
+   "description": "ATR 真实波幅均值",
+   "inputs": [
+    "close",
+    "high",
+    "low"
+   ],
+   "name": "ATR",
+   "outputs": [
+    "ATR"
+   ]
+  },
+  {
+   "default_params": {
+    "N": 10,
+    "N1": 6
+   },
+   "description": "WR 威廉指标",
+   "inputs": [
+    "close",
+    "high",
+    "low"
+   ],
+   "name": "WR",
+   "outputs": [
+    "WR1",
+    "WR2"
+   ]
+  },
+  {
+   "default_params": {
+    "N": 14
+   },
+   "description": "CCI 顺势指标",
+   "inputs": [
+    "close",
+    "high",
+    "low"
+   ],
+   "name": "CCI",
+   "outputs": [
+    "CCI"
+   ]
+  },
+  {
+   "default_params": {
+    "N": 20
+   },
+   "description": "CR 价格动量指标",
+   "inputs": [
+    "close",
+    "high",
+    "low"
+   ],
+   "name": "CR",
+   "outputs": [
+    "CR"
+   ]
+  },
+  {
+   "default_params": {
+    "M": 10,
+    "N": 20
+   },
+   "description": "KTN 肯特纳通道",
+   "inputs": [
+    "close",
+    "high",
+    "low"
+   ],
+   "name": "KTN",
+   "outputs": [
+    "KTN_UPPER",
+    "KTN_MID",
+    "KTN_LOWER"
+   ]
+  },
+  {
+   "default_params": {
+    "M": 7,
+    "N": 102
+   },
+   "description": "XSII 薛斯通道II",
+   "inputs": [
+    "close",
+    "high",
+    "low"
+   ],
+   "name": "XSII",
+   "outputs": [
+    "XSII_TD1",
+    "XSII_TD2",
+    "XSII_TD3",
+    "XSII_TD4"
+   ]
+  },
+  {
+   "default_params": {},
+   "description": "OBV 能量潮指标",
+   "inputs": [
+    "close",
+    "vol"
+   ],
+   "name": "OBV",
+   "outputs": [
+    "OBV"
+   ]
+  },
+  {
+   "default_params": {
+    "M1": 26
+   },
+   "description": "VR 容量比率",
+   "inputs": [
+    "close",
+    "vol"
+   ],
+   "name": "VR",
+   "outputs": [
+    "VR"
+   ]
+  },
+  {
+   "default_params": {
+    "M": 9,
+    "N": 14
+   },
+   "description": "EMV 简易波动指标",
+   "inputs": [
+    "high",
+    "low",
+    "vol"
+   ],
+   "name": "EMV",
+   "outputs": [
+    "EMV",
+    "EMV_MA"
+   ]
+  },
+  {
+   "default_params": {
+    "M": 6,
+    "N1": 9,
+    "N2": 25
+   },
+   "description": "MASS 梅斯线",
+   "inputs": [
+    "high",
+    "low"
+   ],
+   "name": "MASS",
+   "outputs": [
+    "MASS",
+    "MASS_MA"
+   ]
+  },
+  {
+   "default_params": {
+    "N": 14
+   },
+   "description": "MFI 资金流量指标",
+   "inputs": [
+    "close",
+    "high",
+    "low",
+    "vol"
+   ],
+   "name": "MFI",
+   "outputs": [
+    "MFI"
+   ]
+  },
+  {
+   "default_params": {
+    "M1": 26
+   },
+   "description": "BRAR 情绪指标",
+   "inputs": [
+    "open",
+    "close",
+    "high",
+    "low"
+   ],
+   "name": "BRAR",
+   "outputs": [
+    "AR",
+    "BR"
+   ]
+  },
+  {
+   "default_params": {
+    "M1": 26,
+    "M2": 10
+   },
+   "description": "ASI 振动升降指标",
+   "inputs": [
+    "open",
+    "close",
+    "high",
+    "low"
+   ],
+   "name": "ASI",
+   "outputs": [
+    "ASI",
+    "ASI_MA"
+   ]
+  },
+  {
+   "default_params": {
+    "M": 10,
+    "N1": 120,
+    "N2": 60,
+    "N3": 20
+   },
+   "description": "ZHUOYAO 捉妖大师 多周期涨幅共振",
+   "inputs": [
+    "close"
+   ],
+   "name": "ZHUOYAO",
+   "outputs": [
+    "ZY_LONG",
+    "ZY_MID",
+    "ZY_SHORT",
+    "ZY_TREND"
+   ]
+  },
+  {
+   "default_params": {
+    "M": 30,
+    "P": 10
+   },
+   "description": "BIAS_SIGNAL 30日乖离率信号（乖离率+短/长信号线）",
+   "inputs": [
+    "close"
+   ],
+   "name": "BIAS_SIGNAL",
+   "outputs": [
+    "BS_X",
+    "BS_SMA",
+    "BS_LMA"
+   ]
+  },
+  {
+   "default_params": {
+    "N": 20
+   },
+   "description": "TAQ 唐安奇通道",
+   "inputs": [
+    "high",
+    "low"
+   ],
+   "name": "TAQ",
+   "outputs": [
+    "TAQ_UP",
+    "TAQ_MID",
+    "TAQ_DOWN"
+   ]
+  },
+  {
+   "default_params": {
+    "AF_MAX": 0.2,
+    "AF_STEP": 0.02
+   },
+   "description": "SAR 抛物线转向（动态止损位）",
+   "inputs": [
+    "high",
+    "low"
+   ],
+   "name": "SAR",
+   "outputs": [
+    "SAR"
+   ]
+  },
+  {
+   "default_params": {
+    "N": 20
+   },
+   "description": "VWAP 成交量加权均价（N日滚动机构基准成本）",
+   "inputs": [
+    "close",
+    "high",
+    "low",
+    "vol"
+   ],
+   "name": "VWAP",
+   "outputs": [
+    "VWAP"
+   ]
+  },
+  {
+   "default_params": {
+    "N": 25
+   },
+   "description": "AROON 阿隆指标（趋势启动时机）",
+   "inputs": [
+    "high",
+    "low"
+   ],
+   "name": "AROON",
+   "outputs": [
+    "AROON_UP",
+    "AROON_DOWN",
+    "AROON_OSC"
+   ]
+  },
+  {
+   "default_params": {},
+   "description": "FK 趋势指标（EMA(2) 突破斜率外推 EMA(42)，动量偏离检测）",
+   "inputs": [
+    "close"
+   ],
+   "name": "FK",
+   "outputs": [
+    "FK"
+   ]
+  }
+ ],
+ "rows": 300
+}

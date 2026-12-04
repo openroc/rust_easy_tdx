@@ -17,6 +17,7 @@ from typing import Any
 import pandas as pd
 
 from .. import _df
+from .._async import AsyncClientBase, async_client
 from .enums import (
     Adjust,
     BoardType,
@@ -1154,3 +1155,24 @@ class MacClient:
         """
         rows = self._inner.goods_list(market, start, count)
         return _df.to_df([GoodsItem(**r) for r in rows])
+
+
+# --------------------------------------------------------------------------- #
+# 异步客户端
+# --------------------------------------------------------------------------- #
+
+
+@async_client(MacClient)
+class AsyncMacClient(AsyncClientBase):
+    """异步 MAC 行情客户端（asyncio）。
+
+    用法::
+
+        async with AsyncMacClient() as client:
+            df = await client.get_stock_kline(0, "600000", Period.DAILY, count=10)
+
+    与同步版语义一致：同一个客户端的并发调用在连接内
+    串行执行；断线时 Rust 后端会按退避序列自动重连。
+    """
+
+    _sync_cls = MacClient

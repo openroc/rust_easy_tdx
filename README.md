@@ -201,7 +201,8 @@ dict）；不带该参数时仍返回 dict，行为不变。
 | --- | --- |
 | `easy_tdx.config` | `get_best_host` / `get_known_hosts` / `get_ex_hosts` / `save_best_host` / `save_best_ex_host` 等 |
 | `easy_tdx.transport.sync` | `KNOWN_HOSTS` / `CALC_HOSTS` / `MAC_HOSTS` / `HEADER_SIZE` / `SETUP_COMMANDS` / `ping_all` / `ping_mac_all` |
-| `easy_tdx.ex.mac_client` | `MacExClient` |
+| `easy_tdx.ex.mac_client` | `MacExClient` / `AsyncMacExClient` |
+| `easy_tdx.unified` | `UnifiedTdxClient` / `AsyncUnifiedTdxClient` |
 
 顶层同时导出 `KNOWN_HOSTS` / `CALC_HOSTS` / `MAC_HOSTS` / `ping_all` /
 `ping_mac_all` / `save_best_ex_host` / `save_best_mac_ex_host` 与全部模型类。
@@ -209,6 +210,42 @@ dict）；不带该参数时仍返回 dict，行为不变。
 > 原实现 `easy_tdx.transport.sync.TdxConnection` 依赖 Python 侧的
 > `easy_tdx.commands` 命令对象，本移植版没有对应的公开命令对象层，因此不再
 > 提供该类；底层连接在 Rust 扩展内。
+
+### 异步客户端（asyncio）
+
+参考实现的四个客户端都有 asyncio 版本，本移植版同样提供：
+
+| 类 | 对应的同步客户端 |
+| --- | --- |
+| `AsyncTdxClient` | `TdxClient` |
+| `AsyncExTdxClient` | `ExTdxClient` |
+| `AsyncMacClient` | `MacClient` |
+| `AsyncMacExClient` | `MacExClient` |
+| `UnifiedTdxClient` / `AsyncUnifiedTdxClient` | 自动路由（A 股 → MAC，扩展市场 → MAC 扩展） |
+
+```python
+import asyncio
+
+from easy_tdx import AsyncTdxClient, Market
+
+
+async def main():
+    async with AsyncTdxClient() as client:
+        count = await client.get_security_count(Market.SH)
+
+
+asyncio.run(main())
+```
+
+语义与参考实现一致：
+
+* 所有 `get_*` 方法都是协程；`connect()` / `close()` 也是协程，支持 `async with`；
+* `from_best_host()` / `ping_all()` 仍是**同步**方法（节点测速本身就是阻塞调用）；
+* 同一个客户端的并发调用在连接内串行执行（内部用 `asyncio.Lock`）。
+
+> 实现方式上有一处差异：参考实现是真正的 asyncio 流式传输，本移植版的 Rust 内核
+> 只有同步传输层，异步客户端是用 `asyncio.to_thread` 把同步内核包起来
+> （接口与语义一致，底层是线程池而不是 asyncio 流）。
 
 ### 扩展行情（ex 协议）与 MAC 协议
 
@@ -436,7 +473,10 @@ is a deliberate deviation (see the table below).
 | `from_best_host` 保存失败 | 抛错 | 抛错 | 与参考实现一致（不静默吞掉写入失败） |
 | GIL | 纯 Python 实现天然释放 | 连接 / 测速路径用 `allow_threads` 释放 | 避免连接期间（最长一个超时）冻住整个解释器 |
 | EX 请求序号 | 第 256 次请求 `struct.pack("<B", ...)` 抛 `struct.error` | 在 `1..=255` 内循环，不会发出 0 | 参考实现的计数器永不复位，第 256 次请求必然失败 |
+| mac 报价列表分页 | 末页仍请求 80 条（超出 `count`） | 每页按剩余条数裁剪，精确返回 `count` 行 | 参考实现两处行为本身不一致（板块成员是循环内裁剪），本项目取“精确”的一版 |
+| 重连失败时的错误 | 只报最后一个错误 | 同时报出首个原因与最后一次失败 | 首个错误才是真实原因，否则“读超时”会被重连的“连接超时”盖掉 |
 | ex 字段选择字符串 | 不支持（字符串会被按字符逐个迭代） | 支持预设名（`"COMMON"` / `"DEBUG"`）与单字段名（`"OPEN"`） | 与 mac 层的字段解析规则统一；`"DEBUG"` 会请求全部字段（位图 20 字节 0xFF） |
+| 异步客户端的实现方式 | 真异步（asyncio 流） | `asyncio.to_thread` 包同步内核 | 本项目的 Rust 内核只有同步传输层；接口与语义与参考实现一致，底层是线程池而不是 asyncio 流 |
 
 ### Python usage
 
@@ -484,6 +524,7 @@ maturin develop
 | 脚本 | 覆盖范围 |
 | --- | --- |
 | `scripts/compare_df_schema.py` | 离线 fixture 的 DataFrame 列名/列序/取值 |
+| `scripts/compare_indicators.py` | 技术指标数值（解码 → DataFrame → 指标，全部 34 个指标） |
 | `scripts/compare_live_minute_bars.py` | 分钟级 K 线（实盘） |
 | `scripts/compare_live_high_level.py` | A 股高层 API（实盘） |
 | `scripts/compare_live_exceptions.py` | 异常类型（实盘） |
@@ -498,6 +539,19 @@ $env:PYTHONPATH = "H:\code\rust-easy-tdx\python"
 python scripts\compare_live_ex.py --side rust --out ex_rust.json
 python scripts\compare_live_ex.py --compare ex_ref.json ex_rust.json
 ```
+
+指标层的比对同样需要分进程（两个包同名）：
+
+```powershell
+$env:PYTHONPATH = "H:\open-source\easy_tdx\src"
+python scripts\compare_indicators.py --side ref  --out ind_ref.json
+$env:PYTHONPATH = "H:\code\rust-easy-tdx\python"
+python scripts\compare_indicators.py --side rust --out ind_rust.json
+python scripts\compare_indicators.py --compare ind_ref.json ind_rust.json
+```
+
+> 指标层的代码本项目与参考实现逐字节相同，上面这条脚本的作用是**防回归**；
+> CI 不需要安装参考实现，可直接跑 `python/tests/test_indicators.py`（黄金值由参考实现一侧生成）。
 
 ## Performance
 

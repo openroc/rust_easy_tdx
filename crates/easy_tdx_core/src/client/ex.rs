@@ -240,13 +240,17 @@ impl ExTdxClient {
                     }
                     return Err(err);
                 }
-                self.retry_with_reconnect(cmd)
+                self.retry_with_reconnect(cmd, err)
             }
         }
     }
 
     /// 断线重连并重试命令。
-    fn retry_with_reconnect<C: Command>(&mut self, cmd: &C) -> Result<C::Response> {
+    fn retry_with_reconnect<C: Command>(
+        &mut self,
+        cmd: &C,
+        first_err: TdxError,
+    ) -> Result<C::Response> {
         let mut last_err = None;
         for delay in RETRY_DELAYS {
             thread::sleep(Duration::from_secs_f64(delay));
@@ -266,8 +270,9 @@ impl ExTdxClient {
             }
         }
         // 全部重试失败：清理连接，交给调用方处理错误。
+        // 首个错误（真实原因）与最后一次失败一起报出来。
         self.close();
-        Err(last_err.unwrap_or_else(|| TdxError::Connection("重连失败".to_string())))
+        Err(super::combine_retry_error(first_err, last_err))
     }
 
     /// 重新建立连接：先试当前主机，失败则按候选排名连接其中可达的一个。

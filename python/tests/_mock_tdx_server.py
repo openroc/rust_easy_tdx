@@ -13,7 +13,8 @@ GIL，同进程内的 mock 服务器线程会因此无法运行（无法回应�
 
 * ``setup_only``：回应握手（两个请求各回一个空帧），之后保持沉默；
 * ``truncated``：第一个握手请求正常回应，第二个只回半截帧头；
-* ``silent``：接受连接但完全不回应（客户端会等到读超时）。
+* ``silent``：接受连接但完全不回应（客户端会等到读超时）；
+* ``count``：回应握手，之后对每个 security_count 请求回一个计数帧。
 """
 
 from __future__ import annotations
@@ -26,6 +27,9 @@ import time
 
 # 握手命令的字节数（cmd1 / cmd2 固定 13 字节）。
 _SETUP_REQUEST_SIZE = 13
+
+# security_count 命令的字节数（12 字节头 + 2 字节市场 + 4 字节校验）。
+_COUNT_REQUEST_SIZE = 18
 
 
 def _empty_frame() -> bytes:
@@ -86,6 +90,27 @@ def _truncated(conn: socket.socket) -> None:
     time.sleep(10.0)
 
 
+def _count(conn: socket.socket) -> None:
+    """回应握手，随后对每个 security_count 请求返回固定计数。"""
+    conn.settimeout(30.0)
+    for _ in range(2):
+        if _recv_exact(conn, _SETUP_REQUEST_SIZE) is None:
+            return
+        try:
+            conn.sendall(_empty_frame())
+        except OSError:
+            return
+    count = struct.pack("<H", 26885)
+    frame = struct.pack("<IIIHH", 0, 0, 0, len(count), len(count)) + count
+    while True:
+        if _recv_exact(conn, _COUNT_REQUEST_SIZE) is None:
+            return
+        try:
+            conn.sendall(frame)
+        except OSError:
+            return
+
+
 def _silent(conn: socket.socket) -> None:
     """接受连接后完全不回应（模拟无响应服务器），用于观察客户端的超时行为。"""
     conn.settimeout(30.0)
@@ -104,6 +129,7 @@ _MODES = {
     "setup_only": _setup_only,
     "truncated": _truncated,
     "silent": _silent,
+    "count": _count,
 }
 
 

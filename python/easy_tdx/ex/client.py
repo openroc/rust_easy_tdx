@@ -13,6 +13,7 @@ from typing import Any
 import pandas as pd
 
 from .. import _core, _df
+from .._async import AsyncClientBase, async_client
 from ._hk_transaction import (
     fetch_all_hk_transactions,
     fetch_hk_transactions,
@@ -592,7 +593,8 @@ class MacExClient:
         count : int
             返回条数（最大 80，受报价批量限制）。
         sort_type / sort_order:
-            排序参数（暂未实现排序，预留接口）。
+            排序参数（预留接口，当前不会影响返回顺序）。
+            参考实现也接收这两个参数但同样未使用。
         """
         page_size = min(count, 80)
         items_df = self.goods_list(market, start=start, count=page_size)
@@ -758,3 +760,40 @@ def _resolve_field_bits(fields: Any) -> list[int] | None:
     if selection.debug:
         return [_DEBUG_FIELDS_SENTINEL]
     return sorted(set(selection.bits()))
+
+
+# --------------------------------------------------------------------------- #
+# 异步客户端
+# --------------------------------------------------------------------------- #
+
+
+@async_client(ExTdxClient)
+class AsyncExTdxClient(AsyncClientBase):
+    """异步扩展行情客户端（asyncio）。
+
+    用法::
+
+        async with AsyncExTdxClient() as client:
+            quotes = await client.get_instrument_quote_list(0, 0, 80)
+
+    与同步版语义一致：同一个客户端的并发调用在连接内
+    串行执行；断线时 Rust 后端会按退避序列自动重连。
+    """
+
+    _sync_cls = ExTdxClient
+
+
+@async_client(MacExClient)
+class AsyncMacExClient(AsyncClientBase):
+    """异步 MAC 扩展行情客户端（asyncio）。
+
+    用法::
+
+        async with AsyncMacExClient() as client:
+            df = await client.goods_kline(ExMarket.US_STOCK, "TSLA", Period.DAILY, count=10)
+
+    与同步版语义一致：同一个客户端的并发调用在连接内
+    串行执行；断线时 Rust 后端会按退避序列自动重连。
+    """
+
+    _sync_cls = MacExClient

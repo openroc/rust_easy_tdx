@@ -9,6 +9,7 @@ from typing import Any
 import pandas as pd
 
 from . import _cache, _codec, _df, _fundflow, _rules
+from ._async import AsyncClientBase, async_client
 from .exceptions import TdxCommandError, TdxConnectionError, TdxDecodeError
 from .models import (
     CompanyInfoCategory,
@@ -796,3 +797,24 @@ class TdxClient:
             records = _fundflow.collect_transaction_records(_fetch_page, 800)
             results.append(_fundflow.historical_fund_flow(date, records))
         return _df.fund_flow_df(results)
+
+
+# --------------------------------------------------------------------------- #
+# 异步客户端
+# --------------------------------------------------------------------------- #
+
+
+@async_client(TdxClient)
+class AsyncTdxClient(AsyncClientBase):
+    """异步行情客户端（asyncio）。
+
+    用法::
+
+        async with AsyncTdxClient() as client:
+            df = await client.get_security_bars(Market.SH, "600000", 4, 0, 100)
+
+    与同步版语义一致：同一个客户端的并发调用在连接内
+    串行执行；断线时 Rust 后端会按退避序列自动重连。
+    """
+
+    _sync_cls = TdxClient

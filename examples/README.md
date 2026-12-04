@@ -162,6 +162,14 @@ python examples/03_kline/security_bars.py
 | --- | --- |
 | `basic_indicators.py` | `easy_tdx.indicator.list_indicators` / `compute_indicators` |
 
+### 15_async —— 异步客户端
+
+| 文件 | 接口 |
+| --- | --- |
+| `async_tdx_client.py` | `AsyncTdxClient`（`async with` / `await get_*`） |
+| `async_mac_client.py` | `AsyncMacClient` / `AsyncUnifiedTdxClient` |
+| `async_concurrency.py` | 多客户端并发取数（`asyncio.gather`） |
+
 ## 约定
 
 - 所有脚本都是 `if __name__ == "__main__":` 入口，可直接 `python <file>` 运行；

@@ -2,6 +2,12 @@
 
 ``get_chart_sampling(market, code)`` 返回分时采样数据（240 个采样点），
 用于画当日的分时走势。
+
+.. note::
+
+   公共 MAC 节点（``get_mac_hosts()``）目前已不再应答分时采样命令
+   （0x122E），本示例在实盘上会读到超时。参考实现 ``easy_tdx`` 在同样
+   的节点上同样超时，属于服务端限制，不是本项目的回归。
 """
 
 from easy_tdx import MacClient, Market

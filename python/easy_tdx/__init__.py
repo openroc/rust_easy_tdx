@@ -7,6 +7,7 @@ except ImportError as exc:  # pragma: no cover - 未编译扩展时的可读错�
     ) from exc
 # （先加载扩展模块，子包再 `from .. import _core`）
 from .client import (
+    AsyncTdxClient,
     TdxClient,
     bars_df_from_bytes,
     bars_from_bytes,
@@ -54,7 +55,13 @@ from .config import (
     save_best_host,
     save_best_mac_ex_host,
 )
-from .ex import KNOWN_EX_HOSTS, ExTdxClient, MacExClient
+from .ex import (
+    KNOWN_EX_HOSTS,
+    AsyncExTdxClient,
+    AsyncMacExClient,
+    ExTdxClient,
+    MacExClient,
+)
 from .exceptions import (
     TdxCommandError,
     TdxConnectionError,
@@ -75,6 +82,7 @@ from .mac import (
     SortOrder,
     SortType,
 )
+from .mac.client import AsyncMacClient
 from .models import (
     XDXR_CATEGORY_NAMES,
     CompanyInfoCategory,
@@ -97,6 +105,7 @@ from .models import (
 )
 from .sina import SinaClient
 from .transport.sync import CALC_HOSTS, KNOWN_HOSTS, MAC_HOSTS, ping_all, ping_mac_all
+from .unified import AsyncUnifiedTdxClient, UnifiedTdxClient
 
 
 def _get_version() -> str:
@@ -118,11 +127,17 @@ __version__ = _get_version()
 __all__ = [
     "__version__",
     "TdxClient",
+    "AsyncTdxClient",
     "SinaClient",
     "CninfoClient",
     "ExTdxClient",
     "MacExClient",
     "MacClient",
+    "AsyncExTdxClient",
+    "AsyncMacExClient",
+    "AsyncMacClient",
+    "UnifiedTdxClient",
+    "AsyncUnifiedTdxClient",
     "KlineCategory",
     "Market",
     "Adjust",

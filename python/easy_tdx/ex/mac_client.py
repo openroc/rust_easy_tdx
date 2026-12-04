@@ -3,6 +3,6 @@
 实现位于同包的 `client` 模块，本文件只是路径兼容层。
 """
 
-from .client import MacExClient
+from .client import AsyncMacExClient, MacExClient
 
-__all__ = ["MacExClient"]
+__all__ = ["MacExClient", "AsyncMacExClient"]

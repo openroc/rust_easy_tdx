@@ -235,13 +235,17 @@ impl TdxClient {
                     }
                     return Err(err);
                 }
-                self.retry_with_reconnect(cmd)
+                self.retry_with_reconnect(cmd, err)
             }
         }
     }
 
     /// 断线重连并重试命令。
-    fn retry_with_reconnect<C: Command>(&mut self, cmd: &C) -> Result<C::Response> {
+    fn retry_with_reconnect<C: Command>(
+        &mut self,
+        cmd: &C,
+        first_err: TdxError,
+    ) -> Result<C::Response> {
         let mut last_err = None;
         for delay in RETRY_DELAYS {
             thread::sleep(Duration::from_secs_f64(delay));
@@ -261,8 +265,9 @@ impl TdxClient {
             }
         }
         // 全部重试失败：清理连接，交给调用方处理错误。
+        // 首个错误（真实原因）与最后一次失败一起报出来。
         self.close();
-        Err(last_err.unwrap_or_else(|| TdxError::Connection("重连失败".to_string())))
+        Err(combine_retry_error(first_err, last_err))
     }
 
     /// 重新建立连接：先试当前主机，失败则按候选排名连接其中可达的一个。
@@ -358,6 +363,25 @@ fn is_retryable(err: &TdxError) -> bool {
     matches!(err, TdxError::Connection(_) | TdxError::Io(_))
 }
 
+/// 合并「首个错误」与「最后一次失败」，得到一条可诊断的错误。
+///
+/// 首个错误才是真实原因（例如「读超时」）；重连失败只是后果。只报最后一个
+/// 错误会让调用方误判原因：实盘上曾出现「读超时」被重连时的「连接超时」
+/// 覆盖，用户完全看不出是服务器没回数据还是连不上。
+pub(crate) fn combine_retry_error(first: TdxError, last: Option<TdxError>) -> TdxError {
+    let Some(last) = last else {
+        return first;
+    };
+    let msg = format!("首次失败：{first}；重试后仍失败：{last}");
+    match first {
+        TdxError::Connection(_) => TdxError::Connection(msg),
+        TdxError::Decode(_) => TdxError::Decode(msg),
+        TdxError::Command(_) => TdxError::Command(msg),
+        TdxError::InvalidArgument(_) => TdxError::InvalidArgument(msg),
+        TdxError::Io(_) => TdxError::Io(std::io::Error::other(msg)),
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -379,5 +403,26 @@ mod tests {
         // 探测只是筛选可用节点，不应该按业务超时（默认 15 秒）等候死节点。
         assert_eq!(probe_timeout(15.0), PROBE_TIMEOUT_CAP);
         assert_eq!(probe_timeout(1.0), 1.0);
+    }
+
+    #[test]
+    fn retry_error_keeps_first_cause() {
+        // 只报最后一个错误时，「读超时」会被重连时的「连接超时」盖掉。
+        let first = TdxError::Connection("读超时".into());
+        let last = TdxError::Connection("连接超时".into());
+        let combined = combine_retry_error(first, Some(last));
+        match &combined {
+            TdxError::Connection(msg) => {
+                assert!(msg.contains("读超时"), "首个原因丢失: {msg}");
+                assert!(msg.contains("连接超时"), "最后一次失败丢失: {msg}");
+            }
+            other => panic!("错误类型被改变: {other:?}"),
+        }
+    }
+
+    #[test]
+    fn retry_error_without_last_failure_keeps_first() {
+        let combined = combine_retry_error(TdxError::Connection("读超时".into()), None);
+        assert!(matches!(&combined, TdxError::Connection(msg) if msg == "读超时"));
     }
 }
