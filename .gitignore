@@ -5,7 +5,8 @@ __pycache__/
 *.so
 *.dll
 python/easy_tdx/_core.*
-/bench/
+# 基准语料的抓取缓存（正式语料在 tests/fixtures/bench，结果在 bench/results）
+/bench/bodies/
 /dist/
 *.egg-info/
 .venv/

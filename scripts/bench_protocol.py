@@ -1,8 +1,12 @@
 """Rust 实现与 easy-tdx 原 Python 实现的协议性能对比。
 
+语料（真实服务器响应 body）随仓库提交在 ``tests/fixtures/bench/*.hex``，
+所以离线解码基准不需要联网；只有 ``live`` 阶段需要服务器。
+
 分三步（两个包同名 `easy_tdx`，需在不同进程里跑）::
 
     # 1) 抓取真实响应 body（用原 Python 包构造请求 + 裸 socket 收帧）
+    #    默认写到 bench/bodies/（临时数据，不入库）
     python scripts/bench_protocol.py capture --host 111.229.247.189
 
     # 2) 离线解码基准（相同 body 字节，两边各自解析）
@@ -33,7 +37,11 @@ from pathlib import Path
 from typing import Any
 
 ROOT = Path(__file__).resolve().parents[1]
-BODIES = ROOT / "bench" / "bodies"
+# 随仓库提交的语料：真实服务器返回的响应 body（hex），离线解码基准直接用它，
+# 不需要联网，也不需要原 Python 包即可复现 Rust 侧的数字。
+BODIES = ROOT / "tests" / "fixtures" / "bench"
+# 线上抓取时的落盘目录（临时数据，不入库）
+CAPTURE_DIR = ROOT / "bench" / "bodies"
 
 SETUP_CMD1 = bytes.fromhex("0c0218930001030003000d0001")
 SETUP_CMD2 = bytes.fromhex("0c0218940001030003000d0002")
@@ -149,28 +157,31 @@ def _capture_one(host: str, port: int, timeout: float, request: bytes) -> bytes:
     raise RuntimeError(f"抓取失败: {last}")
 
 
-def capture(host: str, port: int, timeout: float) -> int:
+def capture(host: str, port: int, timeout: float, out_dir: Path) -> int:
     """把各协议的响应 body 落盘，供离线解码基准复用。"""
-    BODIES.mkdir(parents=True, exist_ok=True)
+    out_dir.mkdir(parents=True, exist_ok=True)
     requests = _ref_requests()
 
     for name, request in requests.items():
         body = _capture_one(host, port, timeout, request)
-        (BODIES / f"{name}.hex").write_text(body.hex(), encoding="utf-8")
+        (out_dir / f"{name}.hex").write_text(body.hex(), encoding="utf-8")
         print(f"{name}: {len(body)} bytes")
     return 0
 
 
-def load_bodies() -> dict[str, bytes]:
-    if not BODIES.exists():
-        raise SystemExit(f"未找到 body 样本目录 {BODIES}，请先执行 capture")
+def load_bodies(bodies_dir: Path | None = None) -> dict[str, bytes]:
+    directory = bodies_dir or BODIES
+    if not directory.exists():
+        raise SystemExit(
+            f"未找到 body 样本目录 {directory}，请先执行 capture --out {directory}"
+        )
     out = {}
     for name in PROTOCOLS:
-        path = BODIES / f"{name}.hex"
+        path = directory / f"{name}.hex"
         if path.exists():
             out[name] = bytes.fromhex(path.read_text(encoding="utf-8").strip())
     if not out:
-        raise SystemExit(f"{BODIES} 下没有样本")
+        raise SystemExit(f"{directory} 下没有样本")
     return out
 
 
@@ -287,8 +298,14 @@ def _df_parsers(side: str):
     }
 
 
-def decode(side: str, iters: int, repeats: int, stage: str) -> dict[str, Any]:
-    bodies = load_bodies()
+def decode(
+    side: str,
+    iters: int,
+    repeats: int,
+    stage: str,
+    bodies_dir: Path | None = None,
+) -> dict[str, Any]:
+    bodies = load_bodies(bodies_dir)
     if stage == "decode":
         if side == "ref":
             parsers = {
@@ -474,6 +491,11 @@ def main() -> int:
     p_cap.add_argument("--host", required=True)
     p_cap.add_argument("--port", type=int, default=7709)
     p_cap.add_argument("--timeout", type=float, default=10.0)
+    p_cap.add_argument(
+        "--out",
+        default=str(CAPTURE_DIR),
+        help="body 落盘目录（默认 bench/bodies，不入库）",
+    )
 
     p_dec = sub.add_parser("decode", help="离线解码基准")
     p_dec.add_argument("--side", choices=["ref", "rust"], required=True)
@@ -485,6 +507,11 @@ def main() -> int:
     )
     p_dec.add_argument("--iters", type=int, default=200)
     p_dec.add_argument("--repeats", type=int, default=3)
+    p_dec.add_argument(
+        "--bodies",
+        default=str(BODIES),
+        help="body 样本目录（默认 tests/fixtures/bench，随仓库提交）",
+    )
     p_dec.add_argument("--out")
 
     p_live = sub.add_parser("live", help="线上端到端基准")
@@ -501,10 +528,12 @@ def main() -> int:
     args = parser.parse_args()
 
     if args.cmd == "capture":
-        return capture(args.host, args.port, args.timeout)
+        return capture(args.host, args.port, args.timeout, Path(args.out))
 
     if args.cmd == "decode":
-        data = decode(args.side, args.iters, args.repeats, args.stage)
+        data = decode(
+            args.side, args.iters, args.repeats, args.stage, Path(args.bodies)
+        )
     elif args.cmd == "live":
         data = live(args.side, args.host, args.port, args.timeout, args.iters)
     else:

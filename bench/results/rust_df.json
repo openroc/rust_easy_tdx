@@ -1,0 +1,55 @@
+{
+ "side": "rust",
+ "mode": "df",
+ "iters": 100,
+ "results": {
+  "quotes": {
+   "bytes": 1486,
+   "records": 20,
+   "us_per_call": 2732.0959999997285,
+   "records_per_sec": 7320.386984938299
+  },
+  "bars": {
+   "bytes": 14182,
+   "records": 800,
+   "us_per_call": 10605.467000000317,
+   "records_per_sec": 75432.79329424872
+  },
+  "index_bars": {
+   "bytes": 21156,
+   "records": 800,
+   "us_per_call": 10343.226999998478,
+   "records_per_sec": 77345.30045604894
+  },
+  "minute_time": {
+   "bytes": 1029,
+   "records": 240,
+   "us_per_call": 3747.7960000001076,
+   "records_per_sec": 64037.63705388263
+  },
+  "transaction": {
+   "bytes": 5882,
+   "records": 800,
+   "us_per_call": 5366.20399999947,
+   "records_per_sec": 149081.17544545064
+  },
+  "security_list": {
+   "bytes": 29002,
+   "records": 1000,
+   "us_per_call": 9772.632000001522,
+   "records_per_sec": 102326.57896049337
+  },
+  "xdxr_info": {
+   "bytes": 2563,
+   "records": 88,
+   "us_per_call": 7159.743999998227,
+   "records_per_sec": 12290.942245982787
+  },
+  "finance_info": {
+   "bytes": 145,
+   "records": 1,
+   "us_per_call": 2712.807000000339,
+   "records_per_sec": 368.6218739482296
+  }
+ }
+}

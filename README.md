@@ -596,32 +596,37 @@ python scripts\compare_indicators.py --compare ind_ref.json ind_rust.json
 
 | 协议 | 原 Python | Rust | 加速 |
 | --- | ---: | ---: | ---: |
-| `quotes` (20条) | 1171 us | 205 us | 5.7x |
-| `bars` (800条) | 12066 us | 2528 us | 4.8x |
-| `index_bars` (800条) | 14169 us | 2626 us | 5.4x |
-| `minute_time` (240条) | 599 us | 125 us | 4.8x |
-| `transaction` (800条) | 4464 us | 833 us | 5.4x |
-| `security_list` (1000条) | 8922 us | 2245 us | 4.0x |
-| `xdxr_info` (88条) | 1436 us | 352 us | 4.1x |
-| `finance_info` (1条) | 12.5 us | 7.0 us | 1.8x |
+| `quotes` (20条) | 1061 us | 146 us | 7.2x |
+| `bars` (800条) | 11242 us | 2167 us | 5.2x |
+| `index_bars` (800条) | 12270 us | 2320 us | 5.3x |
+| `minute_time` (240条) | 721 us | 113 us | 6.4x |
+| `transaction` (800条) | 4052 us | 704 us | 5.8x |
+| `security_list` (1000条) | 8666 us | 2771 us | 3.1x |
+| `xdxr_info` (88条) | 1535 us | 316 us | 4.9x |
+| `finance_info` (1条) | 11.8 us | 5.4 us | 2.2x |
 
 `scripts/bench_protocol.py` 对比 Rust 实现与原 Python 实现（`easy-tdx` PyPI 包）。
 两个包同名 `easy_tdx`，需在不同进程里运行。
 
 ```powershell
-# 1) 抓取真实响应 body（用原 Python 包构造请求，裸 socket 收帧）
+# 1) 抓取真实响应 body（用原 Python 包构造请求，裸 socket 收帧；默认落到 bench/bodies/）
 python scripts\bench_protocol.py capture --host 111.229.247.189
 
-# 2) 离线解码基准（同一批 body 字节，两边各自解析）
-python scripts\bench_protocol.py decode --side ref  --out bench\ref.json
-python scripts\bench_protocol.py decode --side rust --out bench\rust.json
-python scripts\bench_protocol.py compare bench\ref.json bench\rust.json
+# 2) 离线解码基准（同一批 body 字节，两边各自解析；语料默认读 tests/fixtures/bench）
+python scripts\bench_protocol.py decode --side ref  --out bench\results\ref.json
+python scripts\bench_protocol.py decode --side rust --out bench\results\rust.json
+python scripts\bench_protocol.py compare bench\results\ref.json bench\results\rust.json
 
 # 3) 线上端到端基准（同一台服务器，同样的请求）
-python scripts\bench_protocol.py live --side ref  --host 111.229.247.189 --out bench\ref_live.json
-python scripts\bench_protocol.py live --side rust --host 111.229.247.189 --out bench\rust_live.json
-python scripts\bench_protocol.py compare bench\ref_live.json bench\rust_live.json
+python scripts\bench_protocol.py live --side ref  --host 111.229.247.189 --out bench\results\ref_live.json
+python scripts\bench_protocol.py live --side rust --host 111.229.247.189 --out bench\results\rust_live.json
+python scripts\bench_protocol.py compare bench\results\ref_live.json bench\results\rust_live.json
 ```
+
+语料（真实响应 body）已随仓库提交在 `tests/fixtures/bench/`，因此离线解码基准
+不联网也能复现 Rust 侧数字；`tests/fixtures/bench/expected.json` 记录了原 Python
+实现对同一批 body 的解析结果，`python/tests/test_bench.py` 会断言 Rust 侧逐字段一致。
+原始测量结果保存在 `bench/results/`，表格可用 `python scripts\bench_report.py` 重新生成。
 
 注意：
 
