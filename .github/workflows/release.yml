@@ -315,9 +315,11 @@ jobs:
 
   pypi:
     name: Publish to PyPI
-    # 默认不发 PyPI：需要先在 PyPI 侧登记 pending publisher，
-    # 登记好之后用 workflow_dispatch 触发并把 publish_pypi 设为 true。
-    if: github.event_name == 'workflow_dispatch' && inputs.publish_pypi == 'true'
+    # 打 tag 即发布；手动 dispatch 时可以用 publish_pypi 开关控制。
+    # 需要先在 PyPI 侧登记 pending publisher：
+    #   项目名 easy-tdx-rust，Owner openroc，仓库 rust_easy_tdx，
+    #   Workflow release.yml，Environment pypi。
+    if: github.event_name != 'workflow_dispatch' || inputs.publish_pypi == 'true'
     needs: [github-release]
     runs-on: ubuntu-latest
     environment:
