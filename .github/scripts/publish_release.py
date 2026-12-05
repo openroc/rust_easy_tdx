@@ -65,26 +65,33 @@ def release_assets(tag):
     return {a["name"]: {"id": a["id"], "size": a.get("size", 0)} for a in rel.get("assets", [])}
 
 
-def delete_asset_and_wait(release_id, tag, name, asset_id):
-    """删掉同名旧资产。
+def delete_asset(release_id, asset_id):
+    status, body = request("DELETE", f"{API}/releases/{release_id}/assets/{asset_id}")
+    print("删除同名资产", asset_id, "->", status)
+    return status
+
+
+def wait_assets_gone(tag, names, timeout=90):
+    """等这些资产名真正从 release 上消失。
 
     GitHub 删除资产后，文件名不是立刻释放（紧接着上传会返回
-    422 already_exists），这里轮询等它真正消失。
+    422 already_exists），这里轮询等待。
     """
-    status, body = request("DELETE", f"{API}/releases/{release_id}/assets/{asset_id}")
-    print("删除同名资产", name, "->", status)
-    for _ in range(30):
-        time.sleep(2)
-        if name not in release_assets(tag):
+    deadline = time.time() + timeout
+    while time.time() < deadline:
+        current = release_assets(tag)
+        if not (set(names) & set(current)):
             return True
+        time.sleep(3)
     return False
 
 
 def upload_asset(release_id, name, path):
-    """上传单个资产；422 already_exists 时重试。"""
+    """上传单个资产；422 already_exists 时退避重试。"""
     url = f"{UPLOAD}/releases/{release_id}/assets?name={urllib.parse.quote(name)}"
     with open(path, "rb") as fh:
         data = fh.read()
+    status, body = 0, ""
     for attempt in range(6):
         status, body = request(
             "POST",
@@ -145,19 +152,29 @@ def main():
     existing = release_assets(TAG)
     print("release 上已有资产：", sorted(existing))
 
-    failed = []
+    # 先决定每个文件是跳过、需要替换还是直接上传
+    todo = []
+    skip = []
     for name in files:
         path = os.path.join(ASSET_DIR, name)
-        local_size = os.path.getsize(path)
-        if name in existing:
-            if existing[name]["size"] == local_size:
-                # 内容一样就不用折腾了（省掉删除后名字释放的等待）
-                print("资产已存在且大小相同，跳过", name)
-                continue
-            if not delete_asset_and_wait(release_id, TAG, name, existing[name]["id"]):
-                print(f"::error::旧资产 {name} 没能删掉")
-                failed.append(name)
-                continue
+        if name in existing and existing[name]["size"] == os.path.getsize(path):
+            skip.append(name)
+        else:
+            todo.append(name)
+    if skip:
+        print("已存在且大小相同，跳过：", skip)
+
+    # 批量删除同名旧资产，再统一等名字释放（比逐个等快得多）
+    stale = [n for n in todo if n in existing]
+    for name in stale:
+        delete_asset(release_id, existing[name]["id"])
+    if stale and not wait_assets_gone(TAG, stale):
+        print("::error::旧资产没能及时删除：" + ", ".join(stale))
+        return 1
+
+    failed = []
+    for name in todo:
+        path = os.path.join(ASSET_DIR, name)
         status, body = upload_asset(release_id, name, path)
         print("上传", name, "->", status)
         if status != 201:
