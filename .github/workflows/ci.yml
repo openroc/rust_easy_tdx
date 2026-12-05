@@ -32,12 +32,11 @@ jobs:
     steps:
       - uses: actions/checkout@v4
 
-      # pyo3 0.24 的构建脚本最高只支持 Python 3.13；runner 自带的 python3
-      # 可能更新（如 3.14），会直接让 pyo3-ffi 的 build script 失败。
-      # 这里显式固定解释器版本，避免依赖 runner 镜像里的默认 Python。
+      # 显式固定解释器版本，避免依赖 runner 镜像里的默认 Python。
+      # 这里用 3.14（pyo3 0.30 支持的上限），顺带覆盖最新的 CPython。
       - uses: actions/setup-python@v5
         with:
-          python-version: '3.13'
+          python-version: '3.14'
 
       - name: Install Rust toolchain
         uses: dtolnay/rust-toolchain@stable
@@ -69,7 +68,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        python-version: ['3.10', '3.11', '3.12', '3.13']
+        python-version: ['3.10', '3.11', '3.12', '3.13', '3.14']
     steps:
       - uses: actions/checkout@v4
 
@@ -114,7 +113,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        python-version: ['3.10', '3.11', '3.12', '3.13']
+        python-version: ['3.10', '3.11', '3.12', '3.13', '3.14']
     steps:
       - uses: actions/checkout@v4
 
@@ -165,7 +164,7 @@ jobs:
 
       - uses: actions/setup-python@v5
         with:
-          python-version: '3.13'
+          python-version: '3.14'
 
       - uses: dtolnay/rust-toolchain@stable
         with:
@@ -230,6 +229,18 @@ jobs:
         with:
           python-version: '3.13'
       - name: Build and test wheel (py3.13)
+        run: |
+          pip install maturin
+          maturin build --release --out dist
+          python -m pip install --upgrade pip
+          python -m pip install --find-links=dist easy-tdx-rust
+          python -c "import easy_tdx; from easy_tdx import TdxClient; print(easy_tdx.__file__)"
+          python -m unittest discover -s python/tests -v
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.14'
+      - name: Build and test wheel (py3.14)
         run: |
           pip install maturin
           maturin build --release --out dist

@@ -1,6 +1,12 @@
-# easy-tdx-rust 0.1.0
+# easy-tdx-rust 0.2.0
 
 Rust 实现的新浪通达信（TDX）协议客户端，带 pandas 绑定。
+
+## 本次变化
+
+- **支持 Python 3.14**：PyO3 从 0.24 升到 0.30（0.24 的构建脚本最高只支持
+  Python 3.13，用 3.14 会直接编译失败）。
+- 3.10 – 3.13 的 wheel 继续提供，行为不变。
 
 ## 特性
 
@@ -23,7 +29,7 @@ Rust 实现的新浪通达信（TDX）协议客户端，带 pandas 绑定。
 pip install easy-tdx-rust
 ```
 
-支持的 Python 版本：3.10 – 3.13。
+支持的 Python 版本：3.10 – 3.14。
 
 ## 许可
 

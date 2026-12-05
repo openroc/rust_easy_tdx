@@ -24,7 +24,7 @@ use easy_tdx_core::models::timeseries::{MinuteBar, TransactionRecord};
 use pyo3::create_exception;
 use pyo3::exceptions::{PyOSError, PyValueError};
 use pyo3::prelude::*;
-use pyo3::sync::GILOnceCell;
+use pyo3::sync::PyOnceLock;
 use pyo3::types::{PyDict, PyType};
 
 mod async_common;
@@ -61,7 +61,7 @@ create_exception!(
 /// 参考实现里配置写入失败会直接抛 `OSError`，这里保留了 `OSError`
 /// 的兼容性，同时又是 `TdxError` 的子类，以便 `except TdxError` 也能捕获。
 pub(crate) fn io_error_class(py: Python<'_>) -> PyResult<Bound<'_, PyType>> {
-    static CLASS: GILOnceCell<Py<PyType>> = GILOnceCell::new();
+    static CLASS: PyOnceLock<Py<PyType>> = PyOnceLock::new();
     let class = CLASS.get_or_try_init(py, || {
         let builtins = py.import("builtins")?;
         let os_error = builtins.getattr("OSError")?;
@@ -73,7 +73,7 @@ pub(crate) fn io_error_class(py: Python<'_>) -> PyResult<Bound<'_, PyType>> {
             (py.get_type::<TdxError>(), os_error),
             namespace,
         ))?;
-        Ok::<Py<PyType>, PyErr>(cls.downcast_into::<PyType>()?.unbind())
+        Ok::<Py<PyType>, PyErr>(cls.cast::<PyType>()?.clone().unbind())
     })?;
     Ok(class.bind(py).clone())
 }
@@ -87,7 +87,7 @@ pub(crate) fn py_err(e: CoreError) -> PyErr {
         CoreError::InvalidArgument(msg) => PyValueError::new_err(msg),
         CoreError::Io(e) => {
             let msg = e.to_string();
-            Python::with_gil(|py| match io_error_class(py) {
+            Python::attach(|py| match io_error_class(py) {
                 Ok(class) => PyErr::from_type(class, (msg,)),
                 Err(_) => PyOSError::new_err(msg),
             })
@@ -353,9 +353,9 @@ impl PyTdxClient {
         let port = port.unwrap_or_else(easy_tdx_core::config::get_port);
         let timeout = timeout.unwrap_or_else(easy_tdx_core::config::get_timeout);
         // 连接是阻塞网络调用：释放 GIL，避免连接期间（最长一个超时）冻住
-        // 解释器里的其它线程。命令执行路径同样使用 allow_threads。
+        // 解释器里的其它线程。命令执行路径同样使用 detach。
         let inner = py
-            .allow_threads(|| {
+            .detach(|| {
                 easy_tdx_core::client::TdxClient::with_full_options(
                     &host,
                     port,
@@ -389,8 +389,7 @@ impl PyTdxClient {
     fn ensure_connected(&mut self, py: Python<'_>) -> PyResult<()> {
         // 重连是阻塞网络调用：释放 GIL。
         let inner = &mut self.inner;
-        py.allow_threads(|| inner.ensure_connected())
-            .map_err(py_err)
+        py.detach(|| inner.ensure_connected()).map_err(py_err)
     }
 
     /// 并发测速候选节点，按延迟升序返回 `(host, latency)`。
@@ -406,7 +405,7 @@ impl PyTdxClient {
         let port = port.unwrap_or_else(easy_tdx_core::config::get_port);
         let timeout = timeout.unwrap_or_else(easy_tdx_core::config::get_timeout);
         // 测速是阻塞网络调用：释放 GIL。
-        Ok(py.allow_threads(|| easy_tdx_core::transport::sync::ping_all(&hosts, port, timeout)))
+        Ok(py.detach(|| easy_tdx_core::transport::sync::ping_all(&hosts, port, timeout)))
     }
 
     fn get_security_quotes<'py>(
@@ -419,9 +418,7 @@ impl PyTdxClient {
             .map(|(m, code)| parse_market(m).map(|market| (market, code)))
             .collect::<PyResult<Vec<_>>>()?;
         let cmd = GetSecurityQuotesCmd::new(parsed).map_err(py_err)?;
-        let quotes = py
-            .allow_threads(|| self.inner.execute(&cmd))
-            .map_err(py_err)?;
+        let quotes = py.detach(|| self.inner.execute(&cmd)).map_err(py_err)?;
         quotes.into_iter().map(|q| quote_to_dict(py, q)).collect()
     }
 
@@ -442,9 +439,7 @@ impl PyTdxClient {
             start,
             count,
         );
-        let bars = py
-            .allow_threads(|| self.inner.execute(&cmd))
-            .map_err(py_err)?;
+        let bars = py.detach(|| self.inner.execute(&cmd)).map_err(py_err)?;
         bars.into_iter().map(|b| bar_to_dict(py, b)).collect()
     }
 
@@ -465,16 +460,13 @@ impl PyTdxClient {
             start,
             count,
         );
-        let bars = py
-            .allow_threads(|| self.inner.execute(&cmd))
-            .map_err(py_err)?;
+        let bars = py.detach(|| self.inner.execute(&cmd)).map_err(py_err)?;
         bars.into_iter().map(|b| bar_to_dict(py, b)).collect()
     }
 
     fn get_security_count(&mut self, py: Python<'_>, market: u8) -> PyResult<u16> {
         let cmd = GetSecurityCountCmd::new(parse_market(market)?);
-        py.allow_threads(|| self.inner.execute(&cmd))
-            .map_err(py_err)
+        py.detach(|| self.inner.execute(&cmd)).map_err(py_err)
     }
 
     fn get_minute_time_data<'py>(
@@ -484,9 +476,7 @@ impl PyTdxClient {
         code: String,
     ) -> PyResult<Vec<Bound<'py, PyDict>>> {
         let cmd = GetMinuteTimeDataCmd::new(parse_market(market)?, code);
-        let bars = py
-            .allow_threads(|| self.inner.execute(&cmd))
-            .map_err(py_err)?;
+        let bars = py.detach(|| self.inner.execute(&cmd)).map_err(py_err)?;
         bars.into_iter()
             .map(|b| minute_bar_to_dict(py, b))
             .collect()
@@ -500,9 +490,7 @@ impl PyTdxClient {
         date: u32,
     ) -> PyResult<Vec<Bound<'py, PyDict>>> {
         let cmd = GetHistoryMinuteTimeDataCmd::new(parse_market(market)?, code, date);
-        let bars = py
-            .allow_threads(|| self.inner.execute(&cmd))
-            .map_err(py_err)?;
+        let bars = py.detach(|| self.inner.execute(&cmd)).map_err(py_err)?;
         bars.into_iter()
             .map(|b| minute_bar_to_dict(py, b))
             .collect()
@@ -515,9 +503,7 @@ impl PyTdxClient {
         code: String,
     ) -> PyResult<Bound<'py, PyDict>> {
         let cmd = GetFinanceInfoCmd::new(parse_market(market)?, code);
-        let info = py
-            .allow_threads(|| self.inner.execute(&cmd))
-            .map_err(py_err)?;
+        let info = py.detach(|| self.inner.execute(&cmd)).map_err(py_err)?;
         finance_to_dict(py, info)
     }
 
@@ -528,9 +514,7 @@ impl PyTdxClient {
         code: String,
     ) -> PyResult<Vec<Bound<'py, PyDict>>> {
         let cmd = GetXdxrInfoCmd::new(parse_market(market)?, code);
-        let records = py
-            .allow_threads(|| self.inner.execute(&cmd))
-            .map_err(py_err)?;
+        let records = py.detach(|| self.inner.execute(&cmd)).map_err(py_err)?;
         records.into_iter().map(|r| xdxr_to_dict(py, r)).collect()
     }
 
@@ -544,9 +528,7 @@ impl PyTdxClient {
         count: u16,
     ) -> PyResult<Vec<Bound<'py, PyDict>>> {
         let cmd = GetTransactionDataCmd::new(parse_market(market)?, code, start, count);
-        let records = py
-            .allow_threads(|| self.inner.execute(&cmd))
-            .map_err(py_err)?;
+        let records = py.detach(|| self.inner.execute(&cmd)).map_err(py_err)?;
         records
             .into_iter()
             .map(|t| transaction_to_dict(py, t))
@@ -565,9 +547,7 @@ impl PyTdxClient {
     ) -> PyResult<Vec<Bound<'py, PyDict>>> {
         let cmd =
             GetHistoryTransactionDataCmd::new(parse_market(market)?, code, date, start, count);
-        let records = py
-            .allow_threads(|| self.inner.execute(&cmd))
-            .map_err(py_err)?;
+        let records = py.detach(|| self.inner.execute(&cmd)).map_err(py_err)?;
         records
             .into_iter()
             .map(|t| transaction_to_dict(py, t))
@@ -581,9 +561,7 @@ impl PyTdxClient {
         code: String,
     ) -> PyResult<Vec<Bound<'py, PyDict>>> {
         let cmd = GetCompanyInfoCategoryCmd::new(parse_market(market)?, code);
-        let records = py
-            .allow_threads(|| self.inner.execute(&cmd))
-            .map_err(py_err)?;
+        let records = py.detach(|| self.inner.execute(&cmd)).map_err(py_err)?;
         records
             .into_iter()
             .map(|c| company_category_to_dict(py, c))
@@ -601,8 +579,7 @@ impl PyTdxClient {
     ) -> PyResult<String> {
         let cmd =
             GetCompanyInfoContentCmd::new(parse_market(market)?, code, filename, offset, length);
-        py.allow_threads(|| self.inner.execute(&cmd))
-            .map_err(py_err)
+        py.detach(|| self.inner.execute(&cmd)).map_err(py_err)
     }
 
     #[pyo3(signature = (market, code, start=0, count=800))]
@@ -615,9 +592,7 @@ impl PyTdxClient {
         count: u16,
     ) -> PyResult<Vec<Bound<'py, PyDict>>> {
         let cmd = GetHistoryFundFlowCmd::new(parse_market(market)?, code, start, count);
-        let flows = py
-            .allow_threads(|| self.inner.execute(&cmd))
-            .map_err(py_err)?;
+        let flows = py.detach(|| self.inner.execute(&cmd)).map_err(py_err)?;
         flows
             .into_iter()
             .map(|f| fund_flow_to_dict(py, f))
@@ -626,9 +601,7 @@ impl PyTdxClient {
 
     fn get_block_info_meta(&mut self, py: Python<'_>, filename: String) -> PyResult<(u32, String)> {
         let cmd = GetBlockInfoMetaCmd::new(filename);
-        let meta = py
-            .allow_threads(|| self.inner.execute(&cmd))
-            .map_err(py_err)?;
+        let meta = py.detach(|| self.inner.execute(&cmd)).map_err(py_err)?;
         Ok((meta.size, meta.hash))
     }
 
@@ -640,8 +613,7 @@ impl PyTdxClient {
         length: u32,
     ) -> PyResult<Vec<u8>> {
         let cmd = GetBlockInfoCmd::new(filename, start, length);
-        py.allow_threads(|| self.inner.execute(&cmd))
-            .map_err(py_err)
+        py.detach(|| self.inner.execute(&cmd)).map_err(py_err)
     }
 
     fn get_report_file(
@@ -652,8 +624,7 @@ impl PyTdxClient {
         length: u32,
     ) -> PyResult<Vec<u8>> {
         let cmd = GetReportFileCmd::new(filename, start, length);
-        py.allow_threads(|| self.inner.execute(&cmd))
-            .map_err(py_err)
+        py.detach(|| self.inner.execute(&cmd)).map_err(py_err)
     }
 
     fn get_security_list<'py>(
@@ -663,9 +634,7 @@ impl PyTdxClient {
         start: u16,
     ) -> PyResult<Vec<Bound<'py, PyDict>>> {
         let cmd = GetSecurityListCmd::new(parse_market(market)?, start);
-        let records = py
-            .allow_threads(|| self.inner.execute(&cmd))
-            .map_err(py_err)?;
+        let records = py.detach(|| self.inner.execute(&cmd)).map_err(py_err)?;
         records
             .into_iter()
             .map(|s| security_to_dict(py, s))
@@ -950,7 +919,7 @@ pub(crate) fn ping_all(
     let port = port.unwrap_or_else(easy_tdx_core::config::get_port);
     let timeout = timeout.unwrap_or_else(easy_tdx_core::config::get_timeout);
     // 测速是阻塞网络调用：释放 GIL。
-    Ok(py.allow_threads(|| easy_tdx_core::transport::sync::ping_all(&hosts, port, timeout)))
+    Ok(py.detach(|| easy_tdx_core::transport::sync::ping_all(&hosts, port, timeout)))
 }
 
 /// MAC 字段预设的位号列表（供 Python 层构造字段选择）。

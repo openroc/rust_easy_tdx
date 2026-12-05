@@ -171,7 +171,7 @@ impl PyAsyncExTdxClient {
         let port = port.unwrap_or(DEFAULT_EX_PORT);
         let timeout = timeout.unwrap_or(5.0);
         // 测速是阻塞网络调用：释放 GIL。
-        Ok(py.allow_threads(|| ping_ex_all(Some(&hosts), port, timeout)))
+        Ok(py.detach(|| ping_ex_all(Some(&hosts), port, timeout)))
     }
 
     // ------------------------------------------------------------------ //
@@ -182,7 +182,7 @@ impl PyAsyncExTdxClient {
     async fn get_markets(&self) -> PyResult<Vec<Py<PyDict>>> {
         let cmd = GetExMarketsCmd;
         let rows = self.exec(cmd).await?;
-        Python::with_gil(|py| {
+        Python::attach(|py| {
             rows.into_iter()
                 .map(|m| crate::ex::ex_market_to_dict(py, m).map(own))
                 .collect()
@@ -200,7 +200,7 @@ impl PyAsyncExTdxClient {
     async fn get_instrument_info(&self, start: u32, count: u16) -> PyResult<Vec<Py<PyDict>>> {
         let cmd = GetExInstrumentInfoCmd::new(start, count);
         let rows = self.exec(cmd).await?;
-        Python::with_gil(|py| {
+        Python::attach(|py| {
             rows.into_iter()
                 .map(|s| crate::ex::ex_instrument_info_to_dict(py, s).map(own))
                 .collect()
@@ -211,7 +211,7 @@ impl PyAsyncExTdxClient {
     async fn get_instrument_quote(&self, market: u8, code: String) -> PyResult<Option<Py<PyDict>>> {
         let cmd = GetExInstrumentQuoteCmd::new(market, code);
         let quote = self.exec(cmd).await?;
-        Python::with_gil(|py| {
+        Python::attach(|py| {
             quote
                 .map(|q| crate::ex::ex_quote_to_dict(py, q).map(own))
                 .transpose()
@@ -229,7 +229,7 @@ impl PyAsyncExTdxClient {
     ) -> PyResult<Vec<Py<PyDict>>> {
         let cmd = GetExInstrumentQuoteListCmd::new(market, category, start, count);
         let rows = self.exec(cmd).await?;
-        Python::with_gil(|py| {
+        Python::attach(|py| {
             rows.into_iter()
                 .map(|r| crate::ex::ex_quote_row_to_dict(py, r).map(own))
                 .collect()
@@ -248,7 +248,7 @@ impl PyAsyncExTdxClient {
     ) -> PyResult<Vec<Py<PyDict>>> {
         let cmd = GetExInstrumentBarsCmd::new(category, market, code, start, count);
         let bars = self.exec(cmd).await?;
-        Python::with_gil(|py| {
+        Python::attach(|py| {
             bars.into_iter()
                 .map(|b| crate::ex::ex_bar_to_dict(py, b).map(own))
                 .collect()
@@ -265,7 +265,7 @@ impl PyAsyncExTdxClient {
     ) -> PyResult<Vec<Py<PyDict>>> {
         let cmd = GetExHistoryInstrumentBarsRangeCmd::new(market, code, start_date, end_date);
         let bars = self.exec(cmd).await?;
-        Python::with_gil(|py| {
+        Python::attach(|py| {
             bars.into_iter()
                 .map(|b| crate::ex::ex_bar_to_dict(py, b).map(own))
                 .collect()
@@ -276,7 +276,7 @@ impl PyAsyncExTdxClient {
     async fn get_minute_time_data(&self, market: u8, code: String) -> PyResult<Vec<Py<PyDict>>> {
         let cmd = GetExMinuteTimeDataCmd::new(market, code);
         let bars = self.exec(cmd).await?;
-        Python::with_gil(|py| {
+        Python::attach(|py| {
             bars.into_iter()
                 .map(|b| crate::ex::ex_minute_to_dict(py, b).map(own))
                 .collect()
@@ -292,7 +292,7 @@ impl PyAsyncExTdxClient {
     ) -> PyResult<Vec<Py<PyDict>>> {
         let cmd = GetExHistoryMinuteTimeDataCmd::new(market, code, date);
         let bars = self.exec(cmd).await?;
-        Python::with_gil(|py| {
+        Python::attach(|py| {
             bars.into_iter()
                 .map(|b| crate::ex::ex_minute_to_dict(py, b).map(own))
                 .collect()
@@ -310,7 +310,7 @@ impl PyAsyncExTdxClient {
     ) -> PyResult<Vec<Py<PyDict>>> {
         let cmd = GetExTransactionDataCmd::new(market, code, start, count);
         let rows = self.exec(cmd).await?;
-        Python::with_gil(|py| {
+        Python::attach(|py| {
             rows.into_iter()
                 .map(|t| crate::ex::ex_transaction_to_dict(py, t).map(own))
                 .collect()
@@ -329,7 +329,7 @@ impl PyAsyncExTdxClient {
     ) -> PyResult<Vec<Py<PyDict>>> {
         let cmd = GetExHistoryTransactionDataCmd::new(market, code, date, start, count);
         let rows = self.exec(cmd).await?;
-        Python::with_gil(|py| {
+        Python::attach(|py| {
             rows.into_iter()
                 .map(|t| crate::ex::ex_transaction_to_dict(py, t).map(own))
                 .collect()
@@ -358,7 +358,7 @@ impl PyAsyncExTdxClient {
         let selection = crate::mac::parse_fields(fields)?;
         let cmd = SymbolQuotesCmd::new(stocks, selection).map_err(crate::py_err)?;
         let rows = self.exec(cmd).await?;
-        Python::with_gil(|py| {
+        Python::attach(|py| {
             rows.into_iter()
                 .map(|q| crate::ex::mac_quote_field_to_dict(py, q).map(own))
                 .collect()
@@ -388,7 +388,7 @@ impl PyAsyncExTdxClient {
             crate::ex::adjust_enum(fq),
         );
         let bars = self.exec(cmd).await?;
-        Python::with_gil(|py| {
+        Python::attach(|py| {
             bars.into_iter()
                 .map(|b| crate::ex::mac_bar_to_dict(py, b).map(own))
                 .collect()
@@ -406,7 +406,7 @@ impl PyAsyncExTdxClient {
         let date = query_date.map(crate::parse_ymd_date).transpose()?;
         let cmd = SymbolTickChartCmd::new(market, code, date);
         let chart = self.exec(cmd).await?;
-        Python::with_gil(|py| crate::ex::mac_tick_chart_to_dict(py, chart).map(own))
+        Python::attach(|py| crate::ex::mac_tick_chart_to_dict(py, chart).map(own))
     }
 
     /// MAC 协议逐笔成交（0x122F）。`query_date` 为 YYYYMMDD，None 表示今天。
@@ -422,7 +422,7 @@ impl PyAsyncExTdxClient {
         let date = query_date.map(crate::parse_ymd_date).transpose()?;
         let cmd = SymbolTransactionCmd::new(market, code, date, start, count);
         let rows = self.exec(cmd).await?;
-        Python::with_gil(|py| {
+        Python::attach(|py| {
             rows.into_iter()
                 .map(|t| crate::ex::mac_transaction_to_dict(py, t).map(own))
                 .collect()

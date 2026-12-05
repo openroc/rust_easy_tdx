@@ -187,7 +187,7 @@ impl PyAsyncMacClient {
         let port = port.unwrap_or(MAC_PORT);
         let timeout = timeout.unwrap_or_else(easy_tdx_core::config::get_timeout);
         // 测速是阻塞网络调用：释放 GIL。
-        Ok(py.allow_threads(|| easy_tdx_core::transport::sync::ping_all(&hosts, port, timeout)))
+        Ok(py.detach(|| easy_tdx_core::transport::sync::ping_all(&hosts, port, timeout)))
     }
 
     // ------------------------------------------------------------------ //
@@ -204,7 +204,7 @@ impl PyAsyncMacClient {
         let cmd = SymbolQuotesCmd::new(stocks, crate::mac::parse_fields(fields)?)
             .map_err(crate::py_err)?;
         let quotes = self.exec(cmd).await?;
-        Python::with_gil(|py| {
+        Python::attach(|py| {
             quotes
                 .iter()
                 .map(|q| crate::mac::quote_to_dict(py, q).map(own))
@@ -237,7 +237,7 @@ impl PyAsyncMacClient {
         }
         cmd = cmd.with_exclude_flags(crate::mac::parse_filter_types(exclude_flags)?);
         let quotes = self.exec(cmd).await?;
-        Python::with_gil(|py| {
+        Python::attach(|py| {
             quotes
                 .iter()
                 .map(|q| crate::mac::quote_to_dict(py, q).map(own))
@@ -272,7 +272,7 @@ impl PyAsyncMacClient {
             crate::mac::parse_adjust(adjust)?,
         );
         let bars = self.exec(cmd).await?;
-        Python::with_gil(|py| {
+        Python::attach(|py| {
             bars.iter()
                 .map(|b| crate::mac::bar_to_dict(py, b).map(own))
                 .collect()
@@ -284,7 +284,7 @@ impl PyAsyncMacClient {
     async fn kline_offset(&self, offset: u32, count: u32) -> PyResult<Py<PyDict>> {
         let cmd = KlineOffsetCmd::new(offset, count);
         let info = self.exec(cmd).await?;
-        Python::with_gil(|py| crate::mac::kline_offset_to_dict(py, &info).map(own))
+        Python::attach(|py| crate::mac::kline_offset_to_dict(py, &info).map(own))
     }
 
     // ------------------------------------------------------------------ //
@@ -301,7 +301,7 @@ impl PyAsyncMacClient {
     ) -> PyResult<Py<PyDict>> {
         let cmd = SymbolTickChartCmd::new(market, code, crate::mac::parse_date(date)?);
         let chart = self.exec(cmd).await?;
-        Python::with_gil(|py| crate::mac::tick_chart_to_dict(py, &chart).map(own))
+        Python::attach(|py| crate::mac::tick_chart_to_dict(py, &chart).map(own))
     }
 
     /// 多日分时图。
@@ -315,7 +315,7 @@ impl PyAsyncMacClient {
     ) -> PyResult<Py<PyDict>> {
         let cmd = TickChartsCmd::new(market, code, crate::mac::parse_date(date)?, days);
         let chart = self.exec(cmd).await?;
-        Python::with_gil(|py| crate::mac::multi_tick_chart_to_dict(py, &chart).map(own))
+        Python::attach(|py| crate::mac::multi_tick_chart_to_dict(py, &chart).map(own))
     }
 
     /// 分时缩略采样价格点。
@@ -338,7 +338,7 @@ impl PyAsyncMacClient {
         let cmd =
             SymbolTransactionCmd::new(market, code, crate::mac::parse_date(date)?, start, count);
         let items = self.exec(cmd).await?;
-        Python::with_gil(|py| {
+        Python::attach(|py| {
             items
                 .iter()
                 .map(|t| crate::mac::transaction_to_dict(py, t).map(own))
@@ -354,7 +354,7 @@ impl PyAsyncMacClient {
     async fn symbol_info(&self, market: u16, code: String) -> PyResult<Py<PyDict>> {
         let cmd = SymbolInfoCmd::new(market, code);
         let info = self.exec(cmd).await?;
-        Python::with_gil(|py| crate::mac::symbol_info_to_dict(py, &info).map(own))
+        Python::attach(|py| crate::mac::symbol_info_to_dict(py, &info).map(own))
     }
 
     /// 集合竞价数据。
@@ -368,7 +368,7 @@ impl PyAsyncMacClient {
     ) -> PyResult<Vec<Py<PyDict>>> {
         let cmd = SymbolAuctionCmd::new(market, code, start, count);
         let items = self.exec(cmd).await?;
-        Python::with_gil(|py| {
+        Python::attach(|py| {
             items
                 .iter()
                 .map(|a| crate::mac::auction_to_dict(py, a).map(own))
@@ -380,7 +380,7 @@ impl PyAsyncMacClient {
     async fn symbol_capital_flow(&self, market: u16, code: String) -> PyResult<Option<Py<PyDict>>> {
         let cmd = SymbolCapitalFlowCmd::new(market, code);
         let data = self.exec(cmd).await?;
-        Python::with_gil(|py| match data {
+        Python::attach(|py| match data {
             Some(d) => Ok(Some(crate::mac::capital_flow_to_dict(py, &d)?.unbind())),
             None => Ok(None),
         })
@@ -390,7 +390,7 @@ impl PyAsyncMacClient {
     async fn symbol_belong_board(&self, market: u16, code: String) -> PyResult<Vec<Py<PyDict>>> {
         let cmd = SymbolBelongBoardCmd::new(market, code);
         let items = self.exec(cmd).await?;
-        Python::with_gil(|py| {
+        Python::attach(|py| {
             items
                 .iter()
                 .map(|b| crate::mac::belong_board_to_dict(py, b).map(own))
@@ -412,7 +412,7 @@ impl PyAsyncMacClient {
     ) -> PyResult<Vec<Py<PyDict>>> {
         let cmd = BoardListCmd::new(crate::mac::parse_board_type(board_type)?, start, page_size);
         let items = self.exec(cmd).await?;
-        Python::with_gil(|py| {
+        Python::attach(|py| {
             items
                 .iter()
                 .map(|b| crate::mac::board_info_to_dict(py, b).map(own))
@@ -429,7 +429,7 @@ impl PyAsyncMacClient {
     async fn unusual(&self, market: u16, start: u16, count: u16) -> PyResult<Vec<Py<PyDict>>> {
         let cmd = UnusualCmd::new(market, start, count);
         let items = self.exec(cmd).await?;
-        Python::with_gil(|py| {
+        Python::attach(|py| {
             items
                 .iter()
                 .map(|u| crate::mac::unusual_to_dict(py, u).map(own))
@@ -441,7 +441,7 @@ impl PyAsyncMacClient {
     async fn server_info(&self) -> PyResult<Py<PyDict>> {
         let cmd = ServerInfoCmd::new();
         let info = self.exec(cmd).await?;
-        Python::with_gil(|py| crate::mac::server_session_to_dict(py, &info).map(own))
+        Python::attach(|py| crate::mac::server_session_to_dict(py, &info).map(own))
     }
 
     /// 扩展市场商品列表。
@@ -449,7 +449,7 @@ impl PyAsyncMacClient {
     async fn goods_list(&self, market: u16, start: u32, count: u32) -> PyResult<Vec<Py<PyDict>>> {
         let cmd = GoodsListCmd::new(market, start, count).map_err(crate::py_err)?;
         let items = self.exec(cmd).await?;
-        Python::with_gil(|py| {
+        Python::attach(|py| {
             items
                 .iter()
                 .map(|g| crate::mac::goods_item_to_dict(py, g).map(own))
@@ -462,7 +462,7 @@ impl PyAsyncMacClient {
     async fn file_list(&self, filename: String, offset: u32) -> PyResult<Py<PyDict>> {
         let cmd = FileListCmd::new(filename, offset);
         let meta = self.exec(cmd).await?;
-        Python::with_gil(|py| crate::mac::file_meta_to_dict(py, &meta).map(own))
+        Python::attach(|py| crate::mac::file_meta_to_dict(py, &meta).map(own))
     }
 
     /// 下载远程文件的一个分片。

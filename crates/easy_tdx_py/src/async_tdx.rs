@@ -140,7 +140,7 @@ impl PyAsyncTdxClient {
         let port = port.unwrap_or_else(easy_tdx_core::config::get_port);
         let timeout = timeout.unwrap_or_else(easy_tdx_core::config::get_timeout);
         // 测速是阻塞网络调用：释放 GIL。
-        Ok(py.allow_threads(|| easy_tdx_core::transport::sync::ping_all(&hosts, port, timeout)))
+        Ok(py.detach(|| easy_tdx_core::transport::sync::ping_all(&hosts, port, timeout)))
     }
 
     // ------------------------------------------------------------------ //
@@ -154,7 +154,7 @@ impl PyAsyncTdxClient {
             .collect::<PyResult<Vec<(Market, String)>>>()?;
         let cmd = GetSecurityQuotesCmd::new(parsed).map_err(crate::py_err)?;
         let quotes = self.exec(cmd).await?;
-        Python::with_gil(|py| {
+        Python::attach(|py| {
             quotes
                 .into_iter()
                 .map(|q| crate::quote_to_dict(py, q).map(own))
@@ -179,7 +179,7 @@ impl PyAsyncTdxClient {
             count,
         );
         let bars = self.exec(cmd).await?;
-        Python::with_gil(|py| {
+        Python::attach(|py| {
             bars.into_iter()
                 .map(|b| crate::bar_to_dict(py, b).map(own))
                 .collect()
@@ -203,7 +203,7 @@ impl PyAsyncTdxClient {
             count,
         );
         let bars = self.exec(cmd).await?;
-        Python::with_gil(|py| {
+        Python::attach(|py| {
             bars.into_iter()
                 .map(|b| crate::bar_to_dict(py, b).map(own))
                 .collect()
@@ -222,7 +222,7 @@ impl PyAsyncTdxClient {
     async fn get_minute_time_data(&self, market: u8, code: String) -> PyResult<Vec<Py<PyDict>>> {
         let cmd = GetMinuteTimeDataCmd::new(crate::parse_market(market)?, code);
         let bars = self.exec(cmd).await?;
-        Python::with_gil(|py| {
+        Python::attach(|py| {
             bars.into_iter()
                 .map(|b| crate::minute_bar_to_dict(py, b).map(own))
                 .collect()
@@ -237,7 +237,7 @@ impl PyAsyncTdxClient {
     ) -> PyResult<Vec<Py<PyDict>>> {
         let cmd = GetHistoryMinuteTimeDataCmd::new(crate::parse_market(market)?, code, date);
         let bars = self.exec(cmd).await?;
-        Python::with_gil(|py| {
+        Python::attach(|py| {
             bars.into_iter()
                 .map(|b| crate::minute_bar_to_dict(py, b).map(own))
                 .collect()
@@ -254,7 +254,7 @@ impl PyAsyncTdxClient {
     ) -> PyResult<Vec<Py<PyDict>>> {
         let cmd = GetTransactionDataCmd::new(crate::parse_market(market)?, code, start, count);
         let records = self.exec(cmd).await?;
-        Python::with_gil(|py| {
+        Python::attach(|py| {
             records
                 .into_iter()
                 .map(|t| crate::transaction_to_dict(py, t).map(own))
@@ -279,7 +279,7 @@ impl PyAsyncTdxClient {
             count,
         );
         let records = self.exec(cmd).await?;
-        Python::with_gil(|py| {
+        Python::attach(|py| {
             records
                 .into_iter()
                 .map(|t| crate::transaction_to_dict(py, t).map(own))
@@ -294,13 +294,13 @@ impl PyAsyncTdxClient {
     async fn get_finance_info(&self, market: u8, code: String) -> PyResult<Py<PyDict>> {
         let cmd = GetFinanceInfoCmd::new(crate::parse_market(market)?, code);
         let info = self.exec(cmd).await?;
-        Python::with_gil(|py| crate::finance_to_dict(py, info).map(own))
+        Python::attach(|py| crate::finance_to_dict(py, info).map(own))
     }
 
     async fn get_xdxr_info(&self, market: u8, code: String) -> PyResult<Vec<Py<PyDict>>> {
         let cmd = GetXdxrInfoCmd::new(crate::parse_market(market)?, code);
         let records = self.exec(cmd).await?;
-        Python::with_gil(|py| {
+        Python::attach(|py| {
             records
                 .into_iter()
                 .map(|r| crate::xdxr_to_dict(py, r).map(own))
@@ -315,7 +315,7 @@ impl PyAsyncTdxClient {
     ) -> PyResult<Vec<Py<PyDict>>> {
         let cmd = GetCompanyInfoCategoryCmd::new(crate::parse_market(market)?, code);
         let records = self.exec(cmd).await?;
-        Python::with_gil(|py| {
+        Python::attach(|py| {
             records
                 .into_iter()
                 .map(|c| crate::company_category_to_dict(py, c).map(own))
@@ -355,7 +355,7 @@ impl PyAsyncTdxClient {
     ) -> PyResult<Vec<Py<PyDict>>> {
         let cmd = GetHistoryFundFlowCmd::new(crate::parse_market(market)?, code, start, count);
         let flows = self.exec(cmd).await?;
-        Python::with_gil(|py| {
+        Python::attach(|py| {
             flows
                 .into_iter()
                 .map(|f| crate::fund_flow_to_dict(py, f).map(own))
@@ -387,7 +387,7 @@ impl PyAsyncTdxClient {
     async fn get_security_list(&self, market: u8, start: u16) -> PyResult<Vec<Py<PyDict>>> {
         let cmd = GetSecurityListCmd::new(crate::parse_market(market)?, start);
         let records = self.exec(cmd).await?;
-        Python::with_gil(|py| {
+        Python::attach(|py| {
             records
                 .into_iter()
                 .map(|s| crate::security_to_dict(py, s).map(own))

@@ -382,9 +382,8 @@ pip install dist/easy_tdx-*.whl
 前置条件：
 
 - Rust 工具链（`rustup`，或 Homebrew 的 `rust`）；
-- **Python 3.10 – 3.13**：扩展模块用 PyO3 0.24 构建，它的构建脚本最高只支持
-  3.13；用 3.14 会直接失败，报
-  `the configured Python interpreter version (3.14) is newer than PyO3's maximum supported version`；
+- **Python 3.10 – 3.14**：扩展模块用 PyO3 0.30 构建，支持到 3.15（3.10 – 3.14
+  都有对应的 wheel）；
 - Wheel 是**按当前平台构建**的：Windows 得到 `win_amd64.whl`，macOS 得到
   `macosx_<x>_<y>_<arch>.whl`（在 Apple Silicon 上构建就是 arm64），Linux 得到
   `linux_<arch>` 标签。要分发到别的平台/架构，就在那台机器上各构建一次

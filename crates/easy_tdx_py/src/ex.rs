@@ -282,7 +282,7 @@ impl PyExTdxClient {
         // 连接是阻塞网络调用：释放 GIL，避免连接期间（最长一个超时）冻住
         // 解释器里的其它线程。
         let inner = py
-            .allow_threads(|| {
+            .detach(|| {
                 if mac_ex_mode {
                     easy_tdx_core::client::ex::ExTdxClient::with_full_options_mac(
                         &host,
@@ -337,8 +337,7 @@ impl PyExTdxClient {
     fn ensure_connected(&mut self, py: Python<'_>) -> PyResult<()> {
         // 重连是阻塞网络调用：释放 GIL。
         let inner = &mut self.inner;
-        py.allow_threads(|| inner.ensure_connected())
-            .map_err(py_err)
+        py.detach(|| inner.ensure_connected()).map_err(py_err)
     }
 
     /// 并发测速候选扩展行情节点，按延迟升序返回 `(host, latency)`。
@@ -354,23 +353,20 @@ impl PyExTdxClient {
         let port = port.unwrap_or(DEFAULT_EX_PORT);
         let timeout = timeout.unwrap_or(5.0);
         // 测速是阻塞网络调用：释放 GIL。
-        Ok(py.allow_threads(|| ping_ex_all(Some(&hosts), port, timeout)))
+        Ok(py.detach(|| ping_ex_all(Some(&hosts), port, timeout)))
     }
 
     /// 获取扩展行情支持的市场列表。
     fn get_markets<'py>(&mut self, py: Python<'py>) -> PyResult<Vec<Bound<'py, PyDict>>> {
         let cmd = GetExMarketsCmd;
-        let rows = py
-            .allow_threads(|| self.inner.execute(&cmd))
-            .map_err(py_err)?;
+        let rows = py.detach(|| self.inner.execute(&cmd)).map_err(py_err)?;
         rows.into_iter().map(|m| ex_market_to_dict(py, m)).collect()
     }
 
     /// 获取扩展行情商品总数。
     fn get_instrument_count(&mut self, py: Python<'_>) -> PyResult<u32> {
         let cmd = GetExInstrumentCountCmd;
-        py.allow_threads(|| self.inner.execute(&cmd))
-            .map_err(py_err)
+        py.detach(|| self.inner.execute(&cmd)).map_err(py_err)
     }
 
     /// 获取商品信息列表（分页）。
@@ -382,9 +378,7 @@ impl PyExTdxClient {
         count: u16,
     ) -> PyResult<Vec<Bound<'py, PyDict>>> {
         let cmd = GetExInstrumentInfoCmd::new(start, count);
-        let rows = py
-            .allow_threads(|| self.inner.execute(&cmd))
-            .map_err(py_err)?;
+        let rows = py.detach(|| self.inner.execute(&cmd)).map_err(py_err)?;
         rows.into_iter()
             .map(|s| ex_instrument_info_to_dict(py, s))
             .collect()
@@ -398,9 +392,7 @@ impl PyExTdxClient {
         code: String,
     ) -> PyResult<Option<Bound<'py, PyDict>>> {
         let cmd = GetExInstrumentQuoteCmd::new(market, code);
-        let quote = py
-            .allow_threads(|| self.inner.execute(&cmd))
-            .map_err(py_err)?;
+        let quote = py.detach(|| self.inner.execute(&cmd)).map_err(py_err)?;
         match quote {
             Some(q) => Ok(Some(ex_quote_to_dict(py, q)?)),
             None => Ok(None),
@@ -418,9 +410,7 @@ impl PyExTdxClient {
         count: u16,
     ) -> PyResult<Vec<Bound<'py, PyDict>>> {
         let cmd = GetExInstrumentQuoteListCmd::new(market, category, start, count);
-        let rows = py
-            .allow_threads(|| self.inner.execute(&cmd))
-            .map_err(py_err)?;
+        let rows = py.detach(|| self.inner.execute(&cmd)).map_err(py_err)?;
         rows.into_iter()
             .map(|r| ex_quote_row_to_dict(py, r))
             .collect()
@@ -438,9 +428,7 @@ impl PyExTdxClient {
         count: u16,
     ) -> PyResult<Vec<Bound<'py, PyDict>>> {
         let cmd = GetExInstrumentBarsCmd::new(category, market, code, start, count);
-        let bars = py
-            .allow_threads(|| self.inner.execute(&cmd))
-            .map_err(py_err)?;
+        let bars = py.detach(|| self.inner.execute(&cmd)).map_err(py_err)?;
         bars.into_iter().map(|b| ex_bar_to_dict(py, b)).collect()
     }
 
@@ -454,9 +442,7 @@ impl PyExTdxClient {
         end_date: u32,
     ) -> PyResult<Vec<Bound<'py, PyDict>>> {
         let cmd = GetExHistoryInstrumentBarsRangeCmd::new(market, code, start_date, end_date);
-        let bars = py
-            .allow_threads(|| self.inner.execute(&cmd))
-            .map_err(py_err)?;
+        let bars = py.detach(|| self.inner.execute(&cmd)).map_err(py_err)?;
         bars.into_iter().map(|b| ex_bar_to_dict(py, b)).collect()
     }
 
@@ -468,9 +454,7 @@ impl PyExTdxClient {
         code: String,
     ) -> PyResult<Vec<Bound<'py, PyDict>>> {
         let cmd = GetExMinuteTimeDataCmd::new(market, code);
-        let bars = py
-            .allow_threads(|| self.inner.execute(&cmd))
-            .map_err(py_err)?;
+        let bars = py.detach(|| self.inner.execute(&cmd)).map_err(py_err)?;
         bars.into_iter().map(|b| ex_minute_to_dict(py, b)).collect()
     }
 
@@ -483,9 +467,7 @@ impl PyExTdxClient {
         date: u32,
     ) -> PyResult<Vec<Bound<'py, PyDict>>> {
         let cmd = GetExHistoryMinuteTimeDataCmd::new(market, code, date);
-        let bars = py
-            .allow_threads(|| self.inner.execute(&cmd))
-            .map_err(py_err)?;
+        let bars = py.detach(|| self.inner.execute(&cmd)).map_err(py_err)?;
         bars.into_iter().map(|b| ex_minute_to_dict(py, b)).collect()
     }
 
@@ -500,9 +482,7 @@ impl PyExTdxClient {
         count: u16,
     ) -> PyResult<Vec<Bound<'py, PyDict>>> {
         let cmd = GetExTransactionDataCmd::new(market, code, start, count);
-        let rows = py
-            .allow_threads(|| self.inner.execute(&cmd))
-            .map_err(py_err)?;
+        let rows = py.detach(|| self.inner.execute(&cmd)).map_err(py_err)?;
         rows.into_iter()
             .map(|t| ex_transaction_to_dict(py, t))
             .collect()
@@ -520,9 +500,7 @@ impl PyExTdxClient {
         count: u16,
     ) -> PyResult<Vec<Bound<'py, PyDict>>> {
         let cmd = GetExHistoryTransactionDataCmd::new(market, code, date, start, count);
-        let rows = py
-            .allow_threads(|| self.inner.execute(&cmd))
-            .map_err(py_err)?;
+        let rows = py.detach(|| self.inner.execute(&cmd)).map_err(py_err)?;
         rows.into_iter()
             .map(|t| ex_transaction_to_dict(py, t))
             .collect()
@@ -531,8 +509,7 @@ impl PyExTdxClient {
     /// MAC EX 登录（仅 MAC EX 模式有效）。
     fn login(&mut self, py: Python<'_>) -> PyResult<bool> {
         let cmd = MacExLoginCmd;
-        py.allow_threads(|| self.inner.execute(&cmd))
-            .map_err(py_err)
+        py.detach(|| self.inner.execute(&cmd)).map_err(py_err)
     }
 
     // ------------------------------------------------------------------ //
@@ -551,9 +528,7 @@ impl PyExTdxClient {
     ) -> PyResult<Vec<Bound<'py, PyDict>>> {
         let selection = crate::mac::parse_fields(fields)?;
         let cmd = SymbolQuotesCmd::new(stocks, selection).map_err(py_err)?;
-        let rows = py
-            .allow_threads(|| self.inner.execute(&cmd))
-            .map_err(py_err)?;
+        let rows = py.detach(|| self.inner.execute(&cmd)).map_err(py_err)?;
         rows.into_iter()
             .map(|q| mac_quote_field_to_dict(py, q))
             .collect()
@@ -582,9 +557,7 @@ impl PyExTdxClient {
             count,
             adjust_enum(fq),
         );
-        let bars = py
-            .allow_threads(|| self.inner.execute(&cmd))
-            .map_err(py_err)?;
+        let bars = py.detach(|| self.inner.execute(&cmd)).map_err(py_err)?;
         bars.into_iter().map(|b| mac_bar_to_dict(py, b)).collect()
     }
 
@@ -599,9 +572,7 @@ impl PyExTdxClient {
     ) -> PyResult<Bound<'py, PyDict>> {
         let date = query_date.map(crate::parse_ymd_date).transpose()?;
         let cmd = SymbolTickChartCmd::new(market, code, date);
-        let chart = py
-            .allow_threads(|| self.inner.execute(&cmd))
-            .map_err(py_err)?;
+        let chart = py.detach(|| self.inner.execute(&cmd)).map_err(py_err)?;
         mac_tick_chart_to_dict(py, chart)
     }
 
@@ -618,9 +589,7 @@ impl PyExTdxClient {
     ) -> PyResult<Vec<Bound<'py, PyDict>>> {
         let date = query_date.map(crate::parse_ymd_date).transpose()?;
         let cmd = SymbolTransactionCmd::new(market, code, date, start, count);
-        let rows = py
-            .allow_threads(|| self.inner.execute(&cmd))
-            .map_err(py_err)?;
+        let rows = py.detach(|| self.inner.execute(&cmd)).map_err(py_err)?;
         rows.into_iter()
             .map(|t| mac_transaction_to_dict(py, t))
             .collect()
@@ -629,8 +598,7 @@ impl PyExTdxClient {
     /// MAC 协议分时缩略采样（0x254D）。
     fn chart_sampling(&mut self, py: Python<'_>, market: u16, code: String) -> PyResult<Vec<f32>> {
         let cmd = ChartSamplingCmd::new(market, code);
-        py.allow_threads(|| self.inner.execute(&cmd))
-            .map_err(py_err)
+        py.detach(|| self.inner.execute(&cmd)).map_err(py_err)
     }
 }
 
@@ -650,7 +618,7 @@ pub(crate) fn adjust_enum(value: u8) -> easy_tdx_core::models::mac_enums::Adjust
 #[pyfunction]
 pub(crate) fn parse_ex_markets(body: &[u8]) -> PyResult<Vec<Py<PyDict>>> {
     let rows = GetExMarketsCmd.parse_response(body).map_err(py_err)?;
-    Python::with_gil(|py| {
+    Python::attach(|py| {
         rows.into_iter()
             .map(|m| ex_market_to_dict(py, m).map(|d| d.unbind()))
             .collect()
@@ -669,7 +637,7 @@ pub(crate) fn parse_ex_instrument_info(body: &[u8]) -> PyResult<Vec<Py<PyDict>>>
     let rows = GetExInstrumentInfoCmd::new(0, 0)
         .parse_response(body)
         .map_err(py_err)?;
-    Python::with_gil(|py| {
+    Python::attach(|py| {
         rows.into_iter()
             .map(|s| ex_instrument_info_to_dict(py, s).map(|d| d.unbind()))
             .collect()
@@ -682,7 +650,7 @@ pub(crate) fn parse_ex_instrument_quote(body: &[u8]) -> PyResult<Option<Py<PyDic
     let quote = GetExInstrumentQuoteCmd::new(0, String::new())
         .parse_response(body)
         .map_err(py_err)?;
-    Python::with_gil(|py| {
+    Python::attach(|py| {
         quote
             .map(|q| ex_quote_to_dict(py, q).map(|d| d.unbind()))
             .transpose()
@@ -699,7 +667,7 @@ pub(crate) fn parse_ex_instrument_quote_list(
     let rows = GetExInstrumentQuoteListCmd::new(0, category, 0, 0)
         .parse_response(body)
         .map_err(py_err)?;
-    Python::with_gil(|py| {
+    Python::attach(|py| {
         rows.into_iter()
             .map(|r| ex_quote_row_to_dict(py, r).map(|d| d.unbind()))
             .collect()
@@ -713,7 +681,7 @@ pub(crate) fn parse_ex_instrument_bars(body: &[u8], category: i32) -> PyResult<V
     let rows = GetExInstrumentBarsCmd::new(category, 0, String::new(), 0, 0)
         .parse_response(body)
         .map_err(py_err)?;
-    Python::with_gil(|py| {
+    Python::attach(|py| {
         rows.into_iter()
             .map(|b| ex_bar_to_dict(py, b).map(|d| d.unbind()))
             .collect()
@@ -726,7 +694,7 @@ pub(crate) fn parse_ex_history_bars_range(body: &[u8]) -> PyResult<Vec<Py<PyDict
     let rows = GetExHistoryInstrumentBarsRangeCmd::new(0, String::new(), 0, 0)
         .parse_response(body)
         .map_err(py_err)?;
-    Python::with_gil(|py| {
+    Python::attach(|py| {
         rows.into_iter()
             .map(|b| ex_bar_to_dict(py, b).map(|d| d.unbind()))
             .collect()
@@ -739,7 +707,7 @@ pub(crate) fn parse_ex_minute_time(body: &[u8]) -> PyResult<Vec<Py<PyDict>>> {
     let rows = GetExMinuteTimeDataCmd::new(0, String::new())
         .parse_response(body)
         .map_err(py_err)?;
-    Python::with_gil(|py| {
+    Python::attach(|py| {
         rows.into_iter()
             .map(|b| ex_minute_to_dict(py, b).map(|d| d.unbind()))
             .collect()
@@ -752,7 +720,7 @@ pub(crate) fn parse_ex_history_minute_time(body: &[u8]) -> PyResult<Vec<Py<PyDic
     let rows = GetExHistoryMinuteTimeDataCmd::new(0, String::new(), 0)
         .parse_response(body)
         .map_err(py_err)?;
-    Python::with_gil(|py| {
+    Python::attach(|py| {
         rows.into_iter()
             .map(|b| ex_minute_to_dict(py, b).map(|d| d.unbind()))
             .collect()
@@ -765,7 +733,7 @@ pub(crate) fn parse_ex_transaction_data(body: &[u8]) -> PyResult<Vec<Py<PyDict>>
     let rows = GetExTransactionDataCmd::new(0, String::new(), 0, 0)
         .parse_response(body)
         .map_err(py_err)?;
-    Python::with_gil(|py| {
+    Python::attach(|py| {
         rows.into_iter()
             .map(|t| ex_transaction_to_dict(py, t).map(|d| d.unbind()))
             .collect()
@@ -778,7 +746,7 @@ pub(crate) fn parse_ex_history_transaction_data(body: &[u8]) -> PyResult<Vec<Py<
     let rows = GetExHistoryTransactionDataCmd::new(0, String::new(), 0, 0, 0)
         .parse_response(body)
         .map_err(py_err)?;
-    Python::with_gil(|py| {
+    Python::attach(|py| {
         rows.into_iter()
             .map(|t| ex_transaction_to_dict(py, t).map(|d| d.unbind()))
             .collect()

@@ -523,7 +523,7 @@ impl MacClient {
             let strict_host = !self.strict_host;
             // 首次连接是阻塞网络调用：释放 GIL，避免连接期间冻住其它线程。
             let inner = py
-                .allow_threads(|| {
+                .detach(|| {
                     easy_tdx_core::client::mac::MacClient::with_full_options(
                         &host,
                         port,
@@ -548,7 +548,7 @@ impl MacClient {
         C::Response: Send,
     {
         let client = self.client(py)?;
-        py.allow_threads(|| client.execute(cmd)).map_err(py_err)
+        py.detach(|| client.execute(cmd)).map_err(py_err)
     }
 }
 
@@ -613,7 +613,7 @@ impl MacClient {
     /// 建立连接（已连接时先关闭旧连接）。
     fn connect(&mut self, py: Python<'_>) -> PyResult<()> {
         let client = self.client(py)?;
-        py.allow_threads(|| client.connect()).map_err(py_err)
+        py.detach(|| client.connect()).map_err(py_err)
     }
 
     /// 关闭连接。
@@ -626,8 +626,7 @@ impl MacClient {
     /// 确保连接可用（断开时重建）。
     fn ensure_connected(&mut self, py: Python<'_>) -> PyResult<()> {
         let client = self.client(py)?;
-        py.allow_threads(|| client.ensure_connected())
-            .map_err(py_err)
+        py.detach(|| client.ensure_connected()).map_err(py_err)
     }
 
     /// 并发测速候选 MAC 节点，按延迟升序返回 `(host, latency)`。
@@ -643,7 +642,7 @@ impl MacClient {
         let port = port.unwrap_or(MAC_PORT);
         let timeout = timeout.unwrap_or_else(easy_tdx_core::config::get_timeout);
         // 测速是阻塞网络调用：释放 GIL。
-        Ok(py.allow_threads(|| easy_tdx_core::transport::sync::ping_all(&hosts, port, timeout)))
+        Ok(py.detach(|| easy_tdx_core::transport::sync::ping_all(&hosts, port, timeout)))
     }
 
     // ------------------------------------------------------------------ //
