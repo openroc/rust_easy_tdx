@@ -157,10 +157,9 @@ jobs:
     # 排不到 runner 的作业会被取消）。这里把 macOS 的 rust 检查和 4 个
     # Python 版本的 wheel 构建放在同一个 runner 上串行做，只占 1 个 macOS runner。
     name: macos (rust + wheels)
-    # 用 macos-14 而不是 macos-latest：macos-latest 对应的 arm64 runner
-    # 经常拿不到（not acquired by Runner of type hosted），换固定版本能
-    # 落到另一个 runner 池。
-    runs-on: macos-14
+    # 注意：本账号只有 macos-latest（arm64）可用，macos-14 之类的标签会报
+    # "The configuration 'macos-14-arm64-us-default' is not supported"。
+    runs-on: macos-latest
     steps:
       - uses: actions/checkout@v4
 
