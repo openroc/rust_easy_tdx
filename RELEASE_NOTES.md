@@ -18,9 +18,9 @@ Rust 实现的新浪通达信（TDX）协议客户端，带 pandas 绑定。
 
 ## 产物
 
-- Linux：`manylinux_2_28` wheel（x86_64）
-- Windows：`win_amd64` wheel
-- macOS：`arm64` 与 `x86_64` wheel
+- Linux：`manylinux_2_28` wheel（x86_64），Python 3.10 – 3.14
+- Windows：`win_amd64` wheel，Python 3.10 – 3.14
+- macOS：`arm64` 与 `x86_64` wheel，Python 3.10 – 3.14
 - sdist：源码包
 
 ## 安装

@@ -254,24 +254,36 @@ jobs:
 
       - uses: actions/setup-python@v5
         with:
-          python-version: '3.13'
-
-      - name: Build wheel (cross)
+          python-version: '3.10'
+      - name: Build wheel (cross, py3.10)
         run: |
           pip install maturin
           maturin build --release --out dist --target x86_64-apple-darwin
 
-      - name: Check wheel tag
-        shell: bash
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - name: Build wheel (cross, py3.11)
         run: |
-          ls -l dist
-          # 交叉编译静默出 arm64 wheel 的话，这里直接失败。
-          ls dist | grep -q x86_64 || {
-            echo "::error::期望 x86_64 wheel，实际：$(ls dist | tr '\n' ' ')"
-            exit 1
-          }
+          pip install maturin
+          maturin build --release --out dist --target x86_64-apple-darwin
 
-      # 再出一个 cp314 的 Intel wheel
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Build wheel (cross, py3.12)
+        run: |
+          pip install maturin
+          maturin build --release --out dist --target x86_64-apple-darwin
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.13'
+      - name: Build wheel (cross, py3.13)
+        run: |
+          pip install maturin
+          maturin build --release --out dist --target x86_64-apple-darwin
+
       - uses: actions/setup-python@v5
         with:
           python-version: '3.14'
@@ -280,13 +292,18 @@ jobs:
           pip install maturin
           maturin build --release --out dist --target x86_64-apple-darwin
 
-      - name: Check wheel tag (py3.14)
+      - name: Check wheel tags
         shell: bash
         run: |
-          ls dist | grep -q "cp314-cp314.*x86_64" || {
-            echo "::error::期望 cp314 的 x86_64 wheel，实际：$(ls dist | tr '\n' ' ')"
-            exit 1
-          }
+          ls -l dist
+          # 交叉编译静默出 arm64 wheel 的话，这里直接失败。
+          for v in 3.10 3.11 3.12 3.13 3.14; do
+            tag=$(echo "$v" | tr -d .)
+            ls dist | grep -q "cp${tag}-cp${tag}.*x86_64" || {
+              echo "::error::期望 cp${tag} 的 x86_64 wheel，实际：$(ls dist | tr '\n' ' ')"
+              exit 1
+            }
+          done
 
       - uses: actions/upload-artifact@v4
         with:
