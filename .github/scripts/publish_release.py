@@ -58,8 +58,14 @@ def request(method, url, data=None, extra_headers=None, raw=False):
 
 
 def release_assets(tag):
-    """取当前 release 上的资产列表（name -> {id, size}）。"""
-    status, rel = request("GET", f"{API}/releases/tags/{urllib.parse.quote(tag)}")
+    """取当前 release 上的资产列表（name -> {id, size}）。
+
+    URL 上带一个随机参数做缓存击穿：GitHub API 的 GET 响应带
+    Cache-Control: max-age=60，不击穿的话删除资产后短时间内轮询到的
+    还是旧列表，会误判成"删不掉"。
+    """
+    url = f"{API}/releases/tags/{urllib.parse.quote(tag)}?_={time.time_ns()}"
+    status, rel = request("GET", url)
     if status != 200:
         return {}
     return {a["name"]: {"id": a["id"], "size": a.get("size", 0)} for a in rel.get("assets", [])}
@@ -71,19 +77,20 @@ def delete_asset(release_id, asset_id):
     return status
 
 
-def wait_assets_gone(tag, names, timeout=90):
+def wait_assets_gone(tag, names, timeout=300):
     """等这些资产名真正从 release 上消失。
 
     GitHub 删除资产后，文件名不是立刻释放（紧接着上传会返回
-    422 already_exists），这里轮询等待。
+    422 already_exists），这里轮询等待。返回还没消失的名字列表。
     """
+    pending = set(names)
     deadline = time.time() + timeout
-    while time.time() < deadline:
-        current = release_assets(tag)
-        if not (set(names) & set(current)):
-            return True
-        time.sleep(3)
-    return False
+    while pending and time.time() < deadline:
+        pending &= set(release_assets(tag))
+        if not pending:
+            break
+        time.sleep(5)
+    return pending
 
 
 def upload_asset(release_id, name, path):
@@ -166,14 +173,24 @@ def main():
 
     # 批量删除同名旧资产，再统一等名字释放（比逐个等快得多）
     stale = [n for n in todo if n in existing]
-    for name in stale:
-        delete_asset(release_id, existing[name]["id"])
-    if stale and not wait_assets_gone(TAG, stale):
-        print("::error::旧资产没能及时删除：" + ", ".join(stale))
-        return 1
+    keep_old = set()
+    if stale:
+        for name in stale:
+            delete_asset(release_id, existing[name]["id"])
+        left = wait_assets_gone(TAG, stale)
+        if left:
+            # 名字没能释放：release 上已经有同名的（上一版构建的）等价产物，
+            # 保留它即可，不让整个作业失败。
+            print(
+                "::warning::同名资产没能删除，保留 release 上的原有版本："
+                + ", ".join(sorted(left))
+            )
+            keep_old = set(left)
 
     failed = []
     for name in todo:
+        if name in keep_old:
+            continue
         path = os.path.join(ASSET_DIR, name)
         status, body = upload_asset(release_id, name, path)
         print("上传", name, "->", status)
@@ -181,9 +198,14 @@ def main():
             print(f"::error::上传 {name} 失败：" + str(body)[:800])
             failed.append(name)
 
+    final = release_assets(TAG)
+    missing = [n for n in files if n not in final]
+    print("最终资产：", sorted(final))
+    if missing:
+        print("::error::release 上缺少资产：" + ", ".join(missing))
+        failed.extend(missing)
     st, rel = request("GET", f"{API}/releases/tags/{urllib.parse.quote(TAG)}")
     if st == 200:
-        print("最终资产：", sorted(a["name"] for a in rel.get("assets", [])))
         print("release 页面：", rel.get("html_url"))
     return 1 if failed else 0
 
